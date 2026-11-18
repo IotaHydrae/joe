@@ -418,6 +418,33 @@ STUB
     rm -f "$FWD_STUB"
 }
 
+test_interactive_guards() {
+    test_info "测试 TUI 入口在非交互终端下的拒绝"
+
+    local out rc
+    # 裸 install.sh / menu: 菜单只在交互终端打开, 否则报错退出且不安装
+    for entry in "" menu; do
+        rc=0
+        out=$(timeout 8 bash install.sh $entry </dev/null 2>&1) || rc=$?
+        if [[ $rc -ne 0 && $out == *"菜单需要交互式终端"* ]]; then
+            test_pass "install.sh${entry:+ $entry} 非交互下拒绝打开菜单"
+        else
+            test_fail "install.sh ${entry:-<裸>} 非交互行为不符 (rc=$rc): $(printf '%s' "$out" | head -c 120)"
+        fi
+    done
+
+    for entry in "tools|TUI 需要交互式终端" "mcp|mcp install" "skills|请指定技能" "fonts|fonts list"; do
+        local cmd="${entry%%|*}" expect="${entry#*|}"
+        rc=0
+        out=$(timeout 8 bash install.sh "$cmd" </dev/null 2>&1) || rc=$?
+        if [[ $rc -ne 0 && $out == *"$expect"* ]]; then
+            test_pass "$cmd 非交互下拒绝并给出提示"
+        else
+            test_fail "$cmd 非交互不符 (rc=$rc): $(printf '%s' "$out" | head -c 120)"
+        fi
+    done
+}
+
 test_tools_update() {
     test_info "测试 tools update"
 
@@ -1503,6 +1530,7 @@ test_install_plan_uses_deps
 test_tools_list_clean_home
 test_tui_pty
 test_command_adapters
+test_interactive_guards
 test_tools_update
 test_status_summary
 test_component_id_lists_agree
