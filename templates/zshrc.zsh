@@ -34,12 +34,15 @@ for _joe_plugin in "${plugins[@]}"; do
         _joe_plugins+=("$_joe_plugin")
     fi
 done
-plugins=("${_joe_plugins[@]}")
+set -A plugins "${_joe_plugins[@]}"
 unset _joe_plugin _joe_plugins
 
-ZSH_THEME="robbyrussell"
-if (( JOE_ZSH_USE_P10K )) && [[ -r "$HOME/.powerlevel10k/powerlevel10k.zsh-theme" ]]; then
+_joe_p10k_theme="$HOME/.powerlevel10k/powerlevel10k.zsh-theme"
+if (( JOE_ZSH_USE_P10K )) && [[ -r "$_joe_p10k_theme" ]]; then
     ZSH_THEME=""
+else
+    ZSH_THEME="robbyrussell"
+    _joe_p10k_theme=""
 fi
 if [[ -r "$ZSH/oh-my-zsh.sh" ]]; then
     source "$ZSH/oh-my-zsh.sh"
@@ -47,10 +50,11 @@ else
     autoload -Uz compinit
     compinit
 fi
-if (( JOE_ZSH_USE_P10K )) && [[ -r "$HOME/.powerlevel10k/powerlevel10k.zsh-theme" ]]; then
-    source "$HOME/.powerlevel10k/powerlevel10k.zsh-theme"
+if [[ -n "$_joe_p10k_theme" ]]; then
+    source "$_joe_p10k_theme"
     [[ ! -r "$HOME/.p10k.zsh" ]] || source "$HOME/.p10k.zsh"
 fi
+unset _joe_p10k_theme
 
 # Share useful history across terminals and avoid duplicate entries.
 HISTFILE="${HISTFILE:-$HOME/.zsh_history}"
@@ -102,20 +106,15 @@ unset _joe_fzf_dir
 # Widgets and custom bindings must be ready before syntax highlighting loads.
 ZSH_AUTOSUGGEST_USE_ASYNC=1
 ZSH_AUTOSUGGEST_BUFFER_MAX_SIZE=200
-for _joe_source in "${ZSH_CUSTOM:-$ZSH/custom}/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh" \
-    "$ZSH/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh" \
-    "$HOME/.zsh-autosuggestions/zsh-autosuggestions.zsh"; do
-    if [[ -r $_joe_source ]]; then
-        source "$_joe_source"
-        break
-    fi
+for _joe_widget in zsh-autosuggestions zsh-syntax-highlighting; do
+    for _joe_dir in "${ZSH_CUSTOM:-$ZSH/custom}/plugins/$_joe_widget" \
+        "$ZSH/plugins/$_joe_widget" "$HOME/.$_joe_widget"; do
+        if [[ -r "$_joe_dir/$_joe_widget.zsh" ]]; then
+            source "$_joe_dir/$_joe_widget.zsh"
+            break
+        fi
+    done
 done
-for _joe_source in "${ZSH_CUSTOM:-$ZSH/custom}/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh" \
-    "$ZSH/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh" \
-    "$HOME/.zsh-syntax-highlighting/zsh-syntax-highlighting.zsh"; do
-    if [[ -r $_joe_source ]]; then
-        source "$_joe_source"
-        break
-    fi
-done
-unset _joe_source
+unset _joe_widget _joe_dir
+
+# <<< joe generated configuration <<<

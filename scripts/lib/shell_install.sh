@@ -2,60 +2,31 @@
 # =============================================================================
 # joe lib/shell_install — zsh / Oh My Zsh / 插件的安装与配置函数
 # =============================================================================
-# 由 install_shell.sh 在定义好全局变量 (SCRIPT_DIR/LOG_FILE/OMZ 目录/颜色)
-# 之后 source; 仅定义函数, 调用时才使用这些全局量。
+# 由 install_shell.sh 加载，复用安装选项、路径和日志文件。
 # =============================================================================
 
 log() {
-    local level="$1"
+    local level="$1" color
     shift
-    local message="$*"
-    local timestamp=$(date "+%Y-%m-%d %H:%M:%S")
-
-    # Log to file
-    echo "[$timestamp] [$level] $message" >> "$LOG_FILE"
-
-    # Print to console with colors
+    if ! $DRY_RUN; then
+        printf '[%(%Y-%m-%d %H:%M:%S)T] [%s] %s\n' -1 "$level" "$*" >> "$LOG_FILE"
+    fi
     case "$level" in
-        INFO)
-            echo -e "${BLUE}[INFO]${NC} $message"
-            ;;
-        SUCCESS)
-            echo -e "${GREEN}[SUCCESS]${NC} $message"
-            ;;
-        WARNING)
-            echo -e "${YELLOW}[WARNING]${NC} $message"
-            ;;
-        ERROR)
-            echo -e "${RED}[ERROR]${NC} $message"
-            ;;
-        PROGRESS)
-            echo -e "${CYAN}[PROGRESS]${NC} $message"
-            ;;
+        INFO) color=34 ;;
+        SUCCESS) color=32 ;;
+        WARNING) color='1;33' ;;
+        ERROR) color=31 ;;
     esac
-}
-
-# Show progress (current/total) with task name
-show_progress() {
-    local task="$1"
-    PROGRESS_CURRENT=$((PROGRESS_CURRENT + 1))
-    if [ "$PROGRESS_TOTAL" -gt 0 ]; then
-        log PROGRESS "[$PROGRESS_CURRENT/$PROGRESS_TOTAL] $task"
+    if [[ $level == ERROR || $level == WARNING ]]; then
+        printf '\033[%sm[%s]\033[0m %s\n' "$color" "$level" "$*" >&2
+    else
+        printf '\033[%sm[%s]\033[0m %s\n' "$color" "$level" "$*"
     fi
 }
 
-# Calculate total steps based on enabled options
-calculate_total_steps() {
-    PROGRESS_TOTAL=3  # Base: dependencies check, zsh, Oh My Zsh
-
-    $NO_CONFIG || PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1))
-    $NO_FONTS || PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1))
-    $NO_P10K || PROGRESS_TOTAL=$((PROGRESS_TOTAL + 2))  # powerlevel10k + config
-    $NO_FASTFETCH || PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1))
-    $NO_GHOSTTY_IME || PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1))
-
-    PROGRESS_TOTAL=$((PROGRESS_TOTAL + 4))  # plugins, fzf, and final zsh configuration
-}
+# Use the shared distro helper with the installer's log format.
+info() { log INFO "$@"; }
+warn() { log WARNING "$@"; }
 
 # Function to print help message
 show_help() {
@@ -66,13 +37,13 @@ Installs and configures zsh with Oh My Zsh, powerlevel10k, and other tools.
 
 Options:
     -h, --help              Show this help message and exit
-    -n, --dry-run           Simulate installation without making changes
+    -n, --dry-run           Preview without writing configuration, backups, or logs
     --configure-only       Optimize existing zsh config offline, without installing components
     --no-fonts              Skip font installation
     --no-config             Skip .config directory copying
     --no-p10k               Skip powerlevel10k configuration
     --no-fastfetch          Skip fastfetch installation and execution
-    --no-default-plugins    Skip enabling default Oh My Zsh plugins
+    --no-default-plugins    Use only git in a new config; keep existing plugin choices
     --no-ghostty-ime        Skip the Ghostty AppImage input method (IME) fix
     --clean-backups         Clean up old backup files (keeps last $BACKUP_RETENTION)
     -u, --update            Update installed components instead of installing
@@ -81,57 +52,24 @@ EOF
 
 # Parse command line arguments
 parse_args() {
-    while [[ $# -gt 0 ]]; do
-        case $1 in
-            -h|--help)
-                SHOW_HELP=true
-                shift
-                ;;
-            -n|--dry-run)
-                DRY_RUN=true
-                log INFO "Dry run mode enabled - no changes will be made"
-                shift
-                ;;
-            --configure-only)
-                CONFIGURE_ONLY=true
-                shift
-                ;;
-            --no-fonts)
-                NO_FONTS=true
-                shift
-                ;;
-            --no-config)
-                NO_CONFIG=true
-                shift
-                ;;
-            --no-p10k)
-                NO_P10K=true
-                shift
-                ;;
-            --no-fastfetch)
-                NO_FASTFETCH=true
-                shift
-                ;;
-            --no-default-plugins)
-                NO_DEFAULT_PLUGINS=true
-                shift
-                ;;
-            --no-ghostty-ime)
-                NO_GHOSTTY_IME=true
-                shift
-                ;;
-            --clean-backups)
-                CLEAN_BACKUPS=true
-                shift
-                ;;
-            -u|--update)
-                UPDATE_MODE=true
-                shift
-                ;;
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            -h|--help) SHOW_HELP=true ;;
+            -n|--dry-run) DRY_RUN=true ;;
+            --configure-only) CONFIGURE_ONLY=true ;;
+            --no-fonts) NO_FONTS=true ;;
+            --no-config) NO_CONFIG=true ;;
+            --no-p10k) NO_P10K=true ;;
+            --no-fastfetch) NO_FASTFETCH=true ;;
+            --no-default-plugins) NO_DEFAULT_PLUGINS=true ;;
+            --no-ghostty-ime) NO_GHOSTTY_IME=true ;;
+            --clean-backups) CLEAN_BACKUPS=true ;;
+            -u|--update) UPDATE_MODE=true ;;
             *)
-                log ERROR "Unknown option: $1"
-                show_help
-                exit 1
+                printf '[ERROR] Unknown option: %s\n' "$arg" >&2
+                show_help >&2
+                return 1
                 ;;
         esac
     done
@@ -154,125 +92,13 @@ check_dependency() {
     fi
 }
 
-# Check system prerequisites before installation
 check_system_prerequisites() {
-    local issues=0
-
-    # Check disk space (need at least 5GB free in HOME)
     local home_avail
-    home_avail=$(df -BG "$HOME" 2>/dev/null | awk 'NR==2 {gsub(/G/,"",$4); print $4}')
-    if [ -n "$home_avail" ] && [ "$home_avail" -lt 5 ]; then
+    if home_avail=$(df -BG -- "$HOME" 2>/dev/null | awk 'NR==2 {sub(/G$/, "", $4); print $4}') \
+        && [[ $home_avail =~ ^[0-9]+$ && $home_avail -lt 5 ]]; then
         log WARNING "Low disk space: ${home_avail}GB available (recommend at least 5GB)"
-        issues=$((issues + 1))
     fi
-
-    # Check if we're on a supported distribution
-    local distro_id=""
-    if [ -r /etc/os-release ]; then
-        distro_id=$(grep "^ID=" /etc/os-release | cut -d= -f2 | tr -d '"')
-    fi
-
-    case "$distro_id" in
-        ubuntu|debian|linuxmint|pop|arch|cachyos|manjaro|fedora|opensuse*)
-            log INFO "Detected supported distribution: $distro_id"
-            ;;
-        *)
-            log WARNING "Distribution '$distro_id' has not been tested. Installation may fail."
-            issues=$((issues + 1))
-            ;;
-    esac
-
-    # For Linux Mint, check Ubuntu base version
-    if [ "$distro_id" = "linuxmint" ]; then
-        if ! grep -q "UBUNTU_CODENAME" /etc/os-release 2>/dev/null; then
-            log WARNING "Cannot determine Ubuntu base version for Linux Mint"
-            issues=$((issues + 1))
-        fi
-    fi
-
-    return "$issues"
-}
-
-# Detect package manager
-detect_package_manager() {
-    if command -v apt &> /dev/null; then
-        echo "apt"
-    elif command -v pacman &> /dev/null; then
-        echo "pacman"
-    elif command -v dnf &> /dev/null; then
-        echo "dnf"
-    elif command -v zypper &> /dev/null; then
-        echo "zypper"
-    else
-        echo "unknown"
-    fi
-}
-
-# Install package using detected package manager
-install_package() {
-    local package="$1"
-    local pkg_manager=$(detect_package_manager)
-    log INFO "Installing $package using $pkg_manager..."
-    case "$pkg_manager" in
-        apt)
-            run_cmd $SUDO_CMD apt update
-            run_cmd $SUDO_CMD apt install -y "$package"
-            ;;
-        pacman)
-            run_cmd $SUDO_CMD pacman -S --needed --noconfirm "$package"
-            ;;
-        dnf)
-            run_cmd $SUDO_CMD dnf install -y "$package"
-            ;;
-        zypper)
-            run_cmd $SUDO_CMD zypper install -y "$package"
-            ;;
-        *)
-            log ERROR "Unsupported package manager $pkg_manager. Please install $package manually."
-            return 1
-            ;;
-    esac
-    log SUCCESS "$package installed successfully"
-}
-
-# Try to install package without failing
-try_install_package() {
-    local package="$1"
-    local pkg_manager=$(detect_package_manager)
-    case "$pkg_manager" in
-        apt)
-            run_cmd $SUDO_CMD apt update -y || true
-            run_cmd $SUDO_CMD apt install -y "$package" || true
-            ;;
-        pacman)
-            run_cmd $SUDO_CMD pacman -S --needed --noconfirm "$package" || true
-            ;;
-        dnf)
-            run_cmd $SUDO_CMD dnf install -y "$package" || true
-            ;;
-        zypper)
-            run_cmd $SUDO_CMD zypper install -y "$package" || true
-            ;;
-        *)
-            log WARNING "Unsupported package manager, skipping $package installation"
-            ;;
-    esac
-}
-
-# Install zsh
-install_zsh() {
-    install_package zsh
-}
-
-# Try to install fastfetch without failing the script
-try_install_fastfetch() {
-    if $NO_FASTFETCH; then
-        log INFO "Skipping fastfetch installation (--no-fastfetch)"
-        return
-    fi
-
-    log INFO "Attempting to install fastfetch..."
-    try_install_package fastfetch
+    log INFO "Distribution: $(distro_pretty)"
 }
 
 # Copy files/directories with backup
@@ -341,39 +167,17 @@ git_clone_shallow() {
     fi
 }
 
-# Install Oh My Zsh by cloning the repository.
-#
-# The upstream `sh -c "$(curl -fsSL ...)"` one-liner hides its own failures:
-# when the download fails the command substitution expands to an empty string,
-# `sh -c ""` still exits 0, and the caller has no way to notice that nothing
-# was installed. Cloning the repository instead keeps the same network path as
-# the other components, works on hosts where raw.githubusercontent.com is
-# unreachable, and reports a non-zero status on failure.
 install_omz() {
-    if ! git_clone_shallow https://github.com/ohmyzsh/ohmyzsh.git "$OMZ_INSTALL_DIR" "Oh My Zsh"; then
-        log ERROR "Cloning Oh My Zsh failed"
-        log ERROR "Check access to https://github.com/ohmyzsh/ohmyzsh.git and re-run this script"
-        exit 1
+    # A direct clone leaves all changes to .zshrc and the login shell to this installer.
+    local repo_url=https://github.com/ohmyzsh/ohmyzsh.git
+    if ! git_clone_shallow "$repo_url" "$OMZ_INSTALL_DIR" "Oh My Zsh"; then
+        log ERROR "Cloning Oh My Zsh failed. Check access to $repo_url and re-run this script."
+        return 1
     fi
-}
-
-# Abort when Oh My Zsh is missing after the install step.
-#
-# Every later step (plugins=(), powerlevel10k, autosuggestions) assumes a
-# working Oh My Zsh; continuing without it is what leaves ~/.zshrc full of
-# fragments that never load the framework.
-verify_omz_installed() {
-    if $DRY_RUN; then
-        return 0
+    if ! $DRY_RUN && [[ ! -f "$OMZ_INSTALL_DIR/oh-my-zsh.sh" ]]; then
+        log ERROR "Oh My Zsh is incomplete at $OMZ_INSTALL_DIR. Repair it before re-running this script."
+        return 1
     fi
-
-    if [ -f "$OMZ_INSTALL_DIR/oh-my-zsh.sh" ]; then
-        return 0
-    fi
-
-    log ERROR "Oh My Zsh is not installed at $OMZ_INSTALL_DIR"
-    log ERROR "Check access to https://github.com/ohmyzsh/ohmyzsh.git and re-run this script"
-    exit 1
 }
 
 # Install optional widgets only; the shared template controls their load order.
@@ -389,10 +193,7 @@ install_zsh_plugin() {
 # Keep installer messages level-prefixed while the helper also works standalone.
 apply_zsh_configuration() {
     local result line
-    if ! result=$(configure_zshrc); then
-        log ERROR "Could not update zsh configuration; the existing file was preserved"
-        return 1
-    fi
+    result=$(configure_zshrc "$SCRIPT_DIR/templates/zshrc.zsh" "$BACKUP_RETENTION") || return 1
     while IFS= read -r line; do
         [[ -z $line ]] || log INFO "$line"
     done <<< "$result"
@@ -424,7 +225,7 @@ update_components() {
     fi
     git_update_repo "$ZSH_AUTOSUGGESTIONS_DIR" "zsh-autosuggestions"
     git_update_repo "$ZSH_SYNTAX_HIGHLIGHTING_DIR" "zsh-syntax-highlighting"
-    git_update_repo ~/.fzf "fzf" "$HOME/.fzf/install" --bin
+    git_update_repo "$FZF_INSTALL_DIR" fzf bash "$FZF_INSTALL_DIR/install" --bin
 
     log SUCCESS "Components update complete"
 }

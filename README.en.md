@@ -35,7 +35,7 @@ Zsh retains its existing installation and configuration:
 
 `shell zsh` applies the optimized zsh configuration; `shell` without a type and legacy options still use this flow. Fresh setups enable six OMZ plugins: `git sudo extract z history dirhistory`. The theme uses installed powerlevel10k or robbyrussell. Autosuggestions run asynchronously, syntax highlighting loads last, and fzf loads its existing completion and key-binding scripts directly. Node/Python use static PATH entries; version-manager integration loads when `nvm` / `pyenv` is first invoked. OMZ automatic update checks are disabled; use `./install.sh shell zsh --update` to update explicitly.
 
-Existing aliases, custom PATH entries, proxy settings, and plugin choices are preserved. Personal settings live in the user block of `.zshrc` or in `~/.zshrc.local`. Use `--configure-only` to apply the configuration offline. Changed files are backed up as `.zshrc.bak.<timestamp>`, keeping the latest five; identical contents are left untouched.
+Existing aliases, custom PATH entries, proxy settings, and plugin choices are preserved. Keep personal settings in the `.zshrc` user block or `~/.zshrc.local`. Settings appended after the generated configuration are also preserved. Use `--configure-only` to apply the configuration offline. The installer keeps the five most recent `.zshrc.bak.<timestamp>` backups and only replaces the file when its contents change.
 
 ```bash
 ./install.sh shell zsh                          # Original Zsh installation (shell still works)
@@ -239,7 +239,7 @@ The same directory also holds a [Bash preset](configs/omarchy/bash/README.en.md)
 
 ### Zsh Options (`shell` / `shell zsh`)
 ```bash
---dry-run              # Simulate run without actual changes
+--dry-run              # Preview without writing configuration, backups, or logs
 --configure-only       # Update zsh config offline only; no packages, downloads, default-shell changes, or fonts/.config copies
 --no-fonts             # Skip font installation
 --no-config            # Skip .config copy

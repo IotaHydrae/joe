@@ -1,18 +1,16 @@
 #!/usr/bin/env bash
 # Migrate zsh configuration without sourcing the old file or running installers.
 
-JOE_ZSH_TEMPLATE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/templates/zshrc.zsh"
-
 configure_zshrc() {
     if ! command -v python3 >/dev/null 2>&1; then
-        printf 'ERROR: python3 is required to configure zsh safely.\n' >&2
+        printf '[ERROR] python3 is required to configure zsh safely.\n' >&2
         return 1
     fi
-    python3 - "$JOE_ZSH_TEMPLATE" "$HOME/.zshrc" "${DRY_RUN:-false}" \
-        "${NO_P10K:-false}" "${NO_DEFAULT_PLUGINS:-false}" <<'PY'
-from pathlib import Path
+    python3 - "$1" "$HOME/.zshrc" "${DRY_RUN:-false}" \
+        "${NO_P10K:-false}" "${NO_DEFAULT_PLUGINS:-false}" "$2" <<'PY'
 import datetime
 import os
+from pathlib import Path
 import re
 import shlex
 import shutil
@@ -20,32 +18,28 @@ import stat
 import subprocess
 import sys
 import tempfile
+from typing import List, Optional, Tuple
 
-template_path, requested_path, dry_run, no_p10k, no_defaults = sys.argv[1:]
-requested = Path(requested_path)
-home = str(requested.parent)
-start_marker = '# >>> joe user configuration >>>'
-end_marker = '# <<< joe user configuration <<<'
-default_plugins = ['git', 'sudo', 'extract', 'z', 'history', 'dirhistory']
-old_defaults = ['git', 'sudo', 'extract', 'colored-man-pages', 'colorize', 'z',
-                'history', 'aliases', 'dirhistory', 'web-search',
-                'command-not-found', 'you-should-use']
-manual_plugins = {'zsh-autosuggestions', 'zsh-syntax-highlighting', 'nvm', 'pyenv'}
+USER_START = '# >>> joe user configuration >>>'
+USER_END = '# <<< joe user configuration <<<'
+GENERATED_END = '\n# <<< joe generated configuration <<<\n'
+LEGACY_GENERATED_END = '\nunset _joe_source\n'
+OLD_DEFAULTS = [
+    'git', 'sudo', 'extract', 'colored-man-pages', 'colorize', 'z', 'history',
+    'aliases', 'dirhistory', 'web-search', 'command-not-found', 'you-should-use',
+]
+MANUAL_PLUGINS = {'zsh-autosuggestions', 'zsh-syntax-highlighting', 'nvm', 'pyenv'}
 
-def fail(message):
-    raise ValueError(message)
 
-def extract_plugin_list(text, managed=False):
+def extract_plugin_list(text: str) -> Tuple[Optional[List[str]], List[Tuple[int, int]]]:
     """Read static assignments only; no old shell code is ever evaluated."""
-    assignments = []
+    plugins = None
     spans = []
     pattern = re.compile(r'(?m)^[ \t]*plugins\s*(\+?=)\s*')
     for match in pattern.finditer(text):
         position = match.end()
-        if managed and text[position:].startswith('("${_joe_plugins[@]}")'):
-            continue
         if match.group(1) != '=' or position >= len(text) or text[position] != '(':
-            fail('Dynamic plugins configuration is unsupported; original .zshrc was left unchanged.')
+            raise ValueError('Dynamic plugins configuration is unsupported.')
         quote = None
         escaped = False
         comment = False
@@ -71,27 +65,27 @@ def extract_plugin_list(text, managed=False):
             elif char == '#':
                 comment = True
             elif char == '(':
-                fail('Nested plugins expressions are unsupported; original .zshrc was left unchanged.')
+                raise ValueError('Nested plugins expressions are unsupported.')
             elif char == ')':
                 end = cursor
                 break
         if end is None:
-            fail('Unclosed plugins list; original .zshrc was left unchanged.')
+            raise ValueError('Unclosed plugins list.')
         newline = text.find('\n', end)
         line_end = len(text) if newline == -1 else newline
         if not re.fullmatch(r'[ \t]*(?:#[^\n]*)?', text[end + 1:line_end]):
-            fail('Commands after plugins assignment are unsupported; original .zshrc was left unchanged.')
+            raise ValueError('Commands after a plugins assignment are unsupported.')
         try:
             plugins = shlex.split(text[position + 1:end], comments=True)
-        except ValueError:
-            fail('Invalid plugins list; original .zshrc was left unchanged.')
+        except ValueError as error:
+            raise ValueError('Invalid plugins list.') from error
         if any(not re.fullmatch(r'[A-Za-z0-9_.+-]+', plugin) for plugin in plugins):
-            fail('Dynamic plugins configuration is unsupported; original .zshrc was left unchanged.')
-        assignments.append(plugins)
+            raise ValueError('Dynamic plugins configuration is unsupported.')
         spans.append((match.start(), line_end + (newline != -1)))
-    return (assignments[-1] if assignments else None), spans
+    return plugins, spans
 
-def normalized_path(value):
+
+def normalized_path(value: str, home: str) -> str:
     for variable, replacement in (('${HOME}', home), ('$HOME', home),
                                    ('${NVM_DIR}', home + '/.nvm'), ('$NVM_DIR', home + '/.nvm'),
                                    ('${PYENV_ROOT}', home + '/.pyenv'), ('$PYENV_ROOT', home + '/.pyenv')):
@@ -100,7 +94,8 @@ def normalized_path(value):
         value = home + value[1:]
     return value
 
-def sole_managed_path(line):
+
+def sole_managed_path(line: str, home: str) -> bool:
     match = re.match(r'^(?:(?:\[\[?.*?\]\]?)[ \t]*(?:&&|\|\|)[ \t]*)?(?:export\s+)?PATH\s*=\s*(.+)$', line)
     if not match:
         return False
@@ -113,10 +108,11 @@ def sole_managed_path(line):
     managed = {home + suffix for suffix in ('/.local/bin', '/.nvm/current/bin',
                 '/.pyenv/bin', '/.pyenv/shims', '/.mimocode/bin', '/.grok/bin',
                 '/.cargo/bin', '/.fzf/bin')}
-    parts = [normalized_path(part) for part in values[0].split(':')]
+    parts = [normalized_path(part, home) for part in values[0].split(':')]
     return len(parts) > 1 and all(part in managed or part in ('$PATH', '${PATH}') for part in parts)
 
-def managed_line(line):
+
+def managed_line(line: str, home: str) -> bool:
     value = line.strip()
     if not value:
         return False
@@ -131,8 +127,8 @@ def managed_line(line):
         except ValueError:
             return False
         suffix = {'ZSH': '/.oh-my-zsh', 'NVM_DIR': '/.nvm', 'PYENV_ROOT': '/.pyenv'}[match.group(1)]
-        return len(tokens) == 1 and normalized_path(tokens[0]) == home + suffix
-    if sole_managed_path(value):
+        return len(tokens) == 1 and normalized_path(tokens[0], home) == home + suffix
+    if sole_managed_path(value, home):
         return True
     if re.match(r'^eval\s+[\'\"]?\$\((?:command\s+)?pyenv\s+(?:init|virtualenv-init)\b', value):
         return True
@@ -145,7 +141,7 @@ def managed_line(line):
             return False
         if not tokens:
             return False
-        path = normalized_path(tokens[0])
+        path = normalized_path(tokens[0], home)
         if len(tokens) != 1 and not (len(tokens) == 2 and tokens[1] == '--no-use' and path.endswith('/.nvm/nvm.sh')):
             return False
         return any(path.endswith(suffix) for suffix in (
@@ -156,22 +152,22 @@ def managed_line(line):
         )) or 'p10k-instant-prompt-' in path
     return False
 
-def migrate_user_commands(text, spans):
+
+def migrate_user_commands(text: str, spans: List[Tuple[int, int]], home: Path) -> str:
     for begin, end in reversed(spans):
         text = text[:begin] + text[end:]
     boilerplate = set()
-    upstream = requested.parent / '.oh-my-zsh/templates/zshrc.zsh-template'
+    upstream = home / '.oh-my-zsh/templates/zshrc.zsh-template'
     if upstream.is_file():
-        boilerplate = {line.strip() for line in upstream.read_text().splitlines()
+        boilerplate = {line.strip() for line in upstream.read_text(encoding='utf-8').splitlines()
                        if line.lstrip().startswith('#')}
-    lines = text.splitlines()
     kept = []
     stack = []
-    for line in lines:
+    for line in text.splitlines():
         stripped = line.strip()
         if stripped in boilerplate:
             continue
-        if managed_line(line):
+        if managed_line(line, str(home)):
             continue
         if re.match(r'^if\b', stripped) and re.search(r'\bthen\s*(?:#.*)?$', stripped):
             stack.append(len(kept))
@@ -191,84 +187,156 @@ def migrate_user_commands(text, spans):
     result = '\n'.join(kept).strip('\n')
     return re.sub(r'\n{3,}', '\n\n', result)
 
-try:
-    template = Path(template_path).read_text()
-    if template.count(start_marker) != 1 or template.count(end_marker) != 1:
-        fail('The repository zsh template has invalid user markers.')
-    target = requested.resolve()
-    if target.exists() and not target.is_file():
-        fail('The zsh configuration target is not a regular file; nothing was changed.')
-    old = target.read_text() if target.is_file() else ''
-    managed = start_marker in old or end_marker in old
-    plugins, spans = extract_plugin_list(old, managed)
-    if managed:
-        if old.count(start_marker) != 1 or old.count(end_marker) != 1 or old.index(start_marker) > old.index(end_marker):
-            fail('Invalid user markers; original .zshrc was left unchanged.')
-        user = old.split(start_marker, 1)[1].split(end_marker, 1)[0].strip('\n')
-        if re.search(r'(?m)^\s*plugins\s*(?:\+?=)', user):
-            fail('Plugins assignments inside the user block are unsupported; original .zshrc was left unchanged.')
+
+def split_managed_config(text: str) -> Tuple[str, str, str]:
+    before, start, rest = text.partition(USER_START)
+    user, end, after = rest.partition(USER_END)
+    if not start or not end or text.count(USER_START) != 1 or text.count(USER_END) != 1:
+        raise ValueError('Missing, misplaced, or repeated joe user markers.')
+    return before, user.strip('\n'), after
+
+
+def render_config(template: str, old: str, home: Path, p10k: bool, defaults: bool) -> str:
+    before, _, after = split_managed_config(template)
+    default_plugins, plugin_spans = extract_plugin_list(before)
+    if len(plugin_spans) != 1 or default_plugins is None or not after.endswith(GENERATED_END):
+        raise ValueError('The repository zsh template needs one plugin list and an end marker.')
+
+    appended = ''
+    if USER_START in old or USER_END in old:
+        old_before, user, old_after = split_managed_config(old)
+        _, end, appended = old_after.partition(GENERATED_END)
+        if not end:
+            # Older versions ended with the widget loop's cleanup line.
+            _, end, appended = old_after.partition(LEGACY_GENERATED_END)
+        if not end:
+            raise ValueError('Cannot find the end of the generated zsh config. Check it before retrying.')
+        old_before = old_before.replace('\nplugins=("${_joe_plugins[@]}")\n', '\n', 1)
+        plugins, _ = extract_plugin_list(old_before)
     else:
-        user = migrate_user_commands(old, spans)
-    if re.search(r'(?m)^\s*(?:export\s+)?(?:ZSH|NVM_DIR|PYENV_ROOT|ZSH_CUSTOM|ZSH_CACHE_DIR|CASE_SENSITIVE|HYPHEN_INSENSITIVE|DISABLE_COMPFIX|ZSH_COMPDUMP)\s*=', user):
-        fail('Custom pre-Oh-My-Zsh settings need manual migration; original .zshrc was left unchanged.')
+        plugins, spans = extract_plugin_list(old)
+        user = migrate_user_commands(old, spans, home)
+
+    if re.search(r'(?m)^\s*plugins\s*\+?=', user):
+        raise ValueError('Plugins assignments inside the user block are unsupported.')
+    early_settings = (
+        r'ZSH|NVM_DIR|PYENV_ROOT|ZSH_CUSTOM|ZSH_CACHE_DIR|CASE_SENSITIVE|'
+        r'HYPHEN_INSENSITIVE|DISABLE_COMPFIX|ZSH_COMPDUMP'
+    )
+    if re.search(rf'(?m)^\s*(?:export\s+)?(?:{early_settings})\s*=', user):
+        raise ValueError('Custom pre-Oh-My-Zsh settings need manual migration.')
+
     if plugins is None:
-        plugins = ['git'] if no_defaults == 'true' else default_plugins
-    if plugins == old_defaults:
+        plugins = default_plugins if defaults else ['git']
+    elif plugins == OLD_DEFAULTS:
         plugins = default_plugins
-    plugins = list(dict.fromkeys(plugin for plugin in plugins if plugin not in manual_plugins))
-    generated = re.sub(r'(?m)^plugins=\([^\n]*\)$', 'plugins=(' + ' '.join(plugins) + ')', template, count=1)
-    generated = generated.replace('JOE_ZSH_USE_P10K=1', 'JOE_ZSH_USE_P10K=' + ('0' if no_p10k == 'true' else '1'), 1)
-    before, after = generated.split(start_marker, 1)
-    _, after = after.split(end_marker, 1)
-    generated = before + start_marker + '\n' + (user + '\n' if user else '') + end_marker + after
+    selected = ' '.join(dict.fromkeys(p for p in plugins if p not in MANUAL_PLUGINS))
+    begin, end = plugin_spans[0]
+    before = f'{before[:begin]}plugins=({selected})\n{before[end:]}'
+    before = before.replace('JOE_ZSH_USE_P10K=1', f'JOE_ZSH_USE_P10K={int(p10k)}', 1)
+    user_lines = user + '\n' if user else ''
+    return f'{before}{USER_START}\n{user_lines}{USER_END}{after}{appended}'
+
+
+def validate_config(config: str, dry_run: bool) -> None:
     zsh = shutil.which('zsh')
-    if not zsh and dry_run != 'true':
-        fail('zsh is required to validate configuration; original .zshrc was left unchanged.')
-    if zsh:
-        validation = subprocess.run([zsh, '-f', '-n'], input=generated, text=True, capture_output=True)
-        if validation.returncode:
-            fail('Generated zsh configuration failed syntax validation; original .zshrc was left unchanged.')
-    if generated == old:
-        print('Zsh configuration is already up to date.')
-    elif dry_run == 'true':
-        print('Dry run: would update ~/.zshrc and preserve personal commands with a timestamped backup.')
-    else:
-        mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o644
-        fd, temporary = tempfile.mkstemp(prefix='.' + target.name + '.', dir=target.parent)
+    if not zsh:
+        if not dry_run:
+            raise ValueError('zsh is required to validate configuration.')
+        return
+    try:
+        result = subprocess.run([zsh, '-f', '-n'], input=config, text=True,
+                                capture_output=True, timeout=10)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError('Timed out validating the generated zsh configuration.') from error
+    if result.returncode:
+        raise ValueError('Generated zsh configuration failed syntax validation.')
+
+
+def create_backup(requested: Path, target: Path) -> Path:
+    stamp = datetime.datetime.now().strftime('%Y%m%d%H%M%S')
+    index = 0
+    while True:
+        suffix = f'.{index}' if index else ''
+        backup = requested.with_name(f'{requested.name}.bak.{stamp}{suffix}')
         try:
-            with os.fdopen(fd, 'w') as handle:
-                handle.write(generated)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.chmod(temporary, mode)
-            if target.exists():
-                stamp = datetime.datetime.now().strftime('%Y%m%d%H%M%S')
-                index = 0
-                while True:
-                    backup = Path(str(requested) + '.bak.' + stamp + ('.' + str(index) if index else ''))
-                    try:
-                        with backup.open('xb') as dest, target.open('rb') as source:
-                            shutil.copyfileobj(source, dest)
-                        shutil.copystat(target, backup)
-                        break
-                    except FileExistsError:
-                        index += 1
-                print('Backed up zsh configuration to ' + str(backup))
-            os.replace(temporary, target)
-            backup_pattern = re.compile(re.escape(requested.name) + r'\.bak\.(\d{14})(?:\.(\d+))?$')
-            backups = []
-            for path in requested.parent.iterdir():
-                match = backup_pattern.fullmatch(path.name)
-                if match and path.is_file() and not path.is_symlink():
-                    backups.append((match.group(1), int(match.group(2) or 0), path))
-            for _, _, path in sorted(backups, reverse=True)[5:]:
-                path.unlink()
-            print('Updated zsh configuration; personal commands were preserved.')
-        finally:
-            if os.path.exists(temporary):
-                os.unlink(temporary)
-except (OSError, RuntimeError, ValueError) as error:
-    print('ERROR: ' + str(error), file=sys.stderr)
-    sys.exit(1)
+            fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            index += 1
+            continue
+        try:
+            with os.fdopen(fd, 'wb') as dest, target.open('rb') as source:
+                shutil.copyfileobj(source, dest)
+            shutil.copystat(target, backup)
+        except OSError:
+            backup.unlink()
+            raise
+        return backup
+
+
+def prune_backups(requested: Path, retention: int) -> None:
+    pattern = re.compile(re.escape(requested.name) + r'\.bak\.(\d{14})(?:\.(\d+))?')
+    backups = []
+    for path in requested.parent.iterdir():
+        match = pattern.fullmatch(path.name)
+        if match and not path.is_symlink() and path.is_file():
+            backups.append((match[1], int(match[2] or 0), path))
+    for _, _, path in sorted(backups, reverse=True)[retention:]:
+        path.unlink()
+
+
+def write_config(requested: Path, target: Path, config: str, exists: bool) -> None:
+    mode = stat.S_IMODE(target.stat().st_mode) if exists else 0o644
+    fd, filename = tempfile.mkstemp(prefix=f'.{target.name}.', dir=target.parent)
+    staged = Path(filename)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as output:
+            output.write(config)
+            output.flush()
+            os.fsync(output.fileno())
+        staged.chmod(mode)
+        if exists:
+            print(f'Backed up zsh configuration to {create_backup(requested, target)}')
+        staged.replace(target)
+    finally:
+        if staged.exists():
+            staged.unlink()
+
+
+def main(
+    template_path: Path, requested: Path, dry_run: bool, p10k: bool, defaults: bool,
+    retention: int,
+) -> None:
+    target = requested.resolve()
+    exists = target.exists()
+    if exists and not target.is_file():
+        raise ValueError('The zsh configuration target is not a regular file.')
+    old = target.read_text(encoding='utf-8') if exists else ''
+    template = template_path.read_text(encoding='utf-8')
+    config = render_config(template, old, requested.parent, p10k, defaults)
+    validate_config(config, dry_run)
+    if config == old:
+        print('Zsh configuration is already up to date.')
+        return
+    if dry_run:
+        print('Dry run: would update ~/.zshrc and preserve personal commands with a timestamped backup.')
+        return
+
+    write_config(requested, target, config, exists)
+    try:
+        prune_backups(requested, retention)
+    except OSError as error:
+        print(f'[WARNING] Could not clean up old zsh backups: {error}', file=sys.stderr)
+    print('Updated zsh configuration; personal commands were preserved.')
+
+
+if __name__ == '__main__':
+    template_path, requested_path, dry_run, no_p10k, no_defaults, retention = sys.argv[1:]
+    try:
+        main(Path(template_path), Path(requested_path), dry_run == 'true',
+             no_p10k != 'true', no_defaults != 'true', int(retention))
+    except (OSError, RuntimeError, ValueError) as error:
+        print(f'[ERROR] {error} No changes were made to .zshrc.', file=sys.stderr)
+        sys.exit(1)
 PY
 }

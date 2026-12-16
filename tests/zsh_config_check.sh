@@ -121,6 +121,7 @@ chmod 640 "$ZSH_HOME/.zshrc"
 # 配置预览不能改写用户文件或执行软件安装命令。
 run_shell --dry-run > "$ZSH_BOX/out"
 cmp -s "$ZSH_HOME/.zshrc" "$ZSH_BOX/original" || fail "dry-run 改写了 zshrc"
+[[ ! -e "$ZSH_REPO/install.log" ]] || fail "dry-run 写入了安装日志"
 [[ $(find "$ZSH_HOME" -name '*.bak.*' | wc -l) -eq 0 ]] || fail "dry-run 创建了备份"
 [[ ! -e $ZSH_FORBIDDEN ]] || fail "configure-only 调用了下载/提权命令"
 
@@ -151,6 +152,33 @@ for version in 1 2 3 4 5 6 7; do
 done
 [[ $(find "$ZSH_HOME" -name '.zshrc.bak.*' | wc -l) -eq 5 ]] || fail "zshrc 备份未保留最近 5 份"
 run_shell > "$ZSH_BOX/out"
+
+# 已迁移的配置末尾仍可追加个人设置，重跑和切换主题时应保留其位置。
+printf '\n# Appended after the generated config\nalias after_joe="printf appended"\n' >> "$ZSH_HOME/.zshrc"
+run_shell --no-p10k > "$ZSH_BOX/out"
+tail -n 2 "$ZSH_HOME/.zshrc" > "$ZSH_BOX/appended"
+grep -qxF 'alias after_joe="printf appended"' "$ZSH_BOX/appended" || fail "重跑丢失了末尾的个人配置"
+run_shell > "$ZSH_BOX/out"
+tail -n 2 "$ZSH_HOME/.zshrc" | cmp -s - "$ZSH_BOX/appended" || fail "切换主题时改动了末尾的个人配置"
+
+# 从旧版生成的配置升级时，保留插件、用户区块及末尾追加的内容。
+NEW_ZSH_HOME="$ZSH_HOME"
+ZSH_HOME="$ZSH_BOX/legacy-home"
+mkdir -p "$ZSH_HOME"
+cat > "$ZSH_HOME/.zshrc" <<'RC'
+plugins=(git custom)
+plugins=("${_joe_plugins[@]}")
+# >>> joe user configuration >>>
+alias inside_joe='printf inside'
+# <<< joe user configuration <<<
+unset _joe_source
+alias after_joe='printf after'
+RC
+run_shell > "$ZSH_BOX/out"
+grep -qxF 'plugins=(git custom)' "$ZSH_HOME/.zshrc" || fail "升级丢失了旧版插件配置"
+grep -qxF "alias inside_joe='printf inside'" "$ZSH_HOME/.zshrc" || fail "升级丢失了旧版用户配置"
+[[ $(tail -n 1 "$ZSH_HOME/.zshrc") == "alias after_joe='printf after'" ]] || fail "升级丢失了末尾的个人配置"
+ZSH_HOME="$NEW_ZSH_HOME"
 
 if command -v zsh >/dev/null 2>&1; then
     # 模拟已装组件, 用源文件记录加载顺序, 不调用宿主机的真实插件。
@@ -235,7 +263,7 @@ if command -v zsh >/dev/null 2>&1; then
     ZSH_HOME="$ZSH_BOX/invalid-template-home"
     mkdir -p "$ZSH_HOME"
     cp "$ZSH_REPO/templates/zshrc.zsh" "$ZSH_BOX/good-template"
-    printf '\nif\n' >> "$ZSH_REPO/templates/zshrc.zsh"
+    sed -i '1i if' "$ZSH_REPO/templates/zshrc.zsh"
     rc=0
     run_shell > "$ZSH_BOX/out" 2> "$ZSH_BOX/err" || rc=$?
     [[ $rc -ne 0 && ! -e "$ZSH_HOME/.zshrc" ]] || fail "语法检查失败仍写入了无效配置"

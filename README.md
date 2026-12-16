@@ -43,7 +43,7 @@ Zsh 沿用原来的安装与配置：
 
 `shell zsh` 使用优化后的 zsh 配置，省略类型的 `shell` 和旧参数仍走此流程：新配置只启用 `git sudo extract z history dirhistory` 六个 OMZ 插件；主题使用已安装的 powerlevel10k 或 robbyrussell。自动建议异步运行，语法高亮最后加载，fzf 直接加载已有的补全与快捷键脚本。Node/Python 通过固定 PATH 可用，首次调用 `nvm` / `pyenv` 时再初始化版本管理器。OMZ 自动更新检查关闭，可用 `./install.sh shell zsh --update` 显式更新。
 
-已有的别名、自定义 PATH、代理设置和插件选择会保留；个人配置集中在 `.zshrc` 的用户区块，也可放入 `~/.zshrc.local`。`--configure-only` 可离线应用配置，修改前备份为 `.zshrc.bak.<timestamp>`，保留最近 5 份；内容相同时不改写文件。
+已有的别名、自定义 PATH、代理设置和插件选择会保留。个人配置可放在 `.zshrc` 的用户区块或 `~/.zshrc.local`，追加在生成区块末尾的设置也会保留。`--configure-only` 可离线应用配置，修改前备份为 `.zshrc.bak.<timestamp>`，保留最近 5 份。内容相同时不改写文件。
 
 ```bash
 ./install.sh shell zsh                          # 原有 Zsh 完整安装 (兼容 shell)
@@ -238,7 +238,7 @@ Linux QQ 会从官网读取安装包地址，并在下载前调用官方签名�
 
 ### Zsh 选项（`shell` / `shell zsh`）
 ```bash
---dry-run              # 模拟运行，不实际修改
+--dry-run              # 预览操作，不写入配置、备份或安装日志
 --configure-only       # 仅离线更新 zsh 配置，不安装软件、下载、切换默认 shell 或复制字体/.config
 --no-fonts             # 跳过字体安装
 --no-config            # 跳过 .config 复制
