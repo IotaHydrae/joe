@@ -43,6 +43,8 @@ Zsh 沿用原来的安装与配置：
 
 `shell zsh` 使用优化后的 zsh 配置，省略类型的 `shell` 和旧参数仍走此流程：新配置只启用 `git sudo extract z history dirhistory` 六个 OMZ 插件；主题使用已安装的 powerlevel10k 或 robbyrussell。自动建议异步运行，语法高亮最后加载，fzf 直接加载已有的补全与快捷键脚本。Node/Python 通过固定 PATH 可用，首次调用 `nvm` / `pyenv` 时再初始化版本管理器。OMZ 自动更新检查关闭，可用 `./install.sh shell zsh --update` 显式更新。
 
+Powerlevel10k 默认每个终端使用 4 个 Git 状态工作线程，保留完整状态显示；可在启动 Zsh 前设置 `GITSTATUS_NUM_THREADS`（例如 `GITSTATUS_NUM_THREADS=8 zsh`）。Pyenv 初始化不再自动重建 shims；若新安装的 Python 命令找不到，运行 `pyenv rehash`。
+
 已有的别名、自定义 PATH、代理设置和插件选择会保留。个人配置可放在 `.zshrc` 的用户区块或 `~/.zshrc.local`，追加在生成区块末尾的设置也会保留。`--configure-only` 可离线应用配置，修改前备份为 `.zshrc.bak.<timestamp>`，保留最近 5 份。内容相同时不改写文件。
 
 ```bash

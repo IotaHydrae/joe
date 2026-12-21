@@ -35,6 +35,8 @@ Zsh retains its existing installation and configuration:
 
 `shell zsh` applies the optimized zsh configuration; `shell` without a type and legacy options still use this flow. Fresh setups enable six OMZ plugins: `git sudo extract z history dirhistory`. The theme uses installed powerlevel10k or robbyrussell. Autosuggestions run asynchronously, syntax highlighting loads last, and fzf loads its existing completion and key-binding scripts directly. Node/Python use static PATH entries; version-manager integration loads when `nvm` / `pyenv` is first invoked. OMZ automatic update checks are disabled; use `./install.sh shell zsh --update` to update explicitly.
 
+Powerlevel10k defaults to four Git status workers per terminal without dropping status details. Set `GITSTATUS_NUM_THREADS` before starting Zsh to override it (for example, `GITSTATUS_NUM_THREADS=8 zsh`). Pyenv initialization no longer rebuilds shims; run `pyenv rehash` if a newly installed Python command is missing.
+
 Existing aliases, custom PATH entries, proxy settings, and plugin choices are preserved. Keep personal settings in the `.zshrc` user block or `~/.zshrc.local`. Settings appended after the generated configuration are also preserved. Use `--configure-only` to apply the configuration offline. The installer keeps the five most recent `.zshrc.bak.<timestamp>` backups and only replaces the file when its contents change.
 
 ```bash

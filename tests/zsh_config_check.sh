@@ -63,7 +63,7 @@ run_shell() {
 # 交互式启动: 优先用 script 提供 pty (zsh -i 需要终端)。zsh 的 stderr 重定向到
 # $ZSH_BOX/zsh-runtime.err, 便于调用方断言"启动无错误"; pty 输出去掉 CR。
 run_zsh() {
-    local env_args=( -u ZDOTDIR
+    local env_args=( -u ZDOTDIR -u GITSTATUS_NUM_THREADS
         HOME="$ZSH_HOME" XDG_CACHE_HOME="$ZSH_HOME/.cache"
         XDG_CONFIG_HOME="$ZSH_HOME/.config" PATH="$ZSH_BIN:$PATH"
         ZSH="$ZSH_HOME/.oh-my-zsh" ZSH_CUSTOM="$ZSH_HOME/.oh-my-zsh/custom"
@@ -71,13 +71,16 @@ run_zsh() {
         NVM_DIR="$ZSH_HOME/.nvm" PYENV_ROOT="$ZSH_HOME/.pyenv"
         ZSH_TEST_LOG="$ZSH_LOG" DISABLE_AUTO_UPDATE=true TERM=xterm-256color
         skip_global_compinit=1 )
+    if [[ -n ${ZSH_WORKER_OVERRIDE:-} ]]; then
+        env_args+=("GITSTATUS_NUM_THREADS=$ZSH_WORKER_OVERRIDE")
+    fi
     if [ -n "$SCRIPT_PTY" ]; then
         local inner="zsh" q a
         for a in "$@"; do printf -v q '%q' "$a"; inner+=" $q"; done
         inner+=" 2>$(printf '%q' "$ZSH_BOX/zsh-runtime.err")"
         # pty 提供终端; 喂若干 'y' 以应答 compinit 的"不安全目录"确认提示 (CI 会触发)
         printf 'y\ny\ny\ny\ny\ny\n' \
-            | env "${env_args[@]}" "$SCRIPT_PTY" -qec "$inner" /dev/null | tr -d '\r'
+            | env "${env_args[@]}" SHELL=/bin/bash "$SCRIPT_PTY" -qec "$inner" /dev/null | tr -d '\r'
     else
         env "${env_args[@]}" zsh "$@" 2> "$ZSH_BOX/zsh-runtime.err"
     fi
@@ -172,9 +175,15 @@ plugins=("${_joe_plugins[@]}")
 alias inside_joe='printf inside'
 # <<< joe user configuration <<<
 unset _joe_source
+
+export PYENV_ROOT="$HOME/.pyenv"
+[[ -d $PYENV_ROOT/bin ]] && export PATH="$PYENV_ROOT/bin:$PATH"
+eval "$(pyenv init - zsh)"
+eval "$(pyenv virtualenv-init -)"
 alias after_joe='printf after'
 RC
 run_shell > "$ZSH_BOX/out"
+! grep -q '^eval .*pyenv' "$ZSH_HOME/.zshrc" || fail "升级保留了旧版安装器追加的 Pyenv 立即初始化"
 grep -qxF 'plugins=(git custom)' "$ZSH_HOME/.zshrc" || fail "升级丢失了旧版插件配置"
 grep -qxF "alias inside_joe='printf inside'" "$ZSH_HOME/.zshrc" || fail "升级丢失了旧版用户配置"
 [[ $(tail -n 1 "$ZSH_HOME/.zshrc") == "alias after_joe='printf after'" ]] || fail "升级丢失了末尾的个人配置"
@@ -187,7 +196,9 @@ if command -v zsh >/dev/null 2>&1; then
         "$ZSH_HOME/.zsh-autosuggestions" "$ZSH_HOME/.zsh-syntax-highlighting" \
         "$ZSH_HOME/.nvm/current/bin" "$ZSH_HOME/.pyenv/bin" "$ZSH_HOME/.pyenv/shims"
     printf 'print -r -- omz >> "$ZSH_TEST_LOG"\n' > "$ZSH_HOME/.oh-my-zsh/oh-my-zsh.sh"
-    printf 'print -r -- p10k >> "$ZSH_TEST_LOG"\n' > "$ZSH_HOME/.powerlevel10k/powerlevel10k.zsh-theme"
+    printf 'print -r -- "p10k:$GITSTATUS_NUM_THREADS" >> "$ZSH_TEST_LOG"\n' > "$ZSH_HOME/.powerlevel10k/powerlevel10k.zsh-theme"
+    mkdir -p "$ZSH_HOME/.cache"
+    printf 'print -r -- "instant:$GITSTATUS_NUM_THREADS" >> "$ZSH_TEST_LOG"\n' > "$ZSH_HOME/.cache/p10k-instant-prompt-$(id -un).zsh"
     printf 'print -r -- p10k-config >> "$ZSH_TEST_LOG"\n' > "$ZSH_HOME/.p10k.zsh"
     printf 'print -r -- fzf-completion >> "$ZSH_TEST_LOG"\n' > "$ZSH_HOME/.fzf/shell/completion.zsh"
     printf 'print -r -- fzf-bindings >> "$ZSH_TEST_LOG"\n' > "$ZSH_HOME/.fzf/shell/key-bindings.zsh"
@@ -201,18 +212,33 @@ NVM
     cat > "$ZSH_HOME/.pyenv/bin/pyenv" <<'PYENV'
 #!/usr/bin/env bash
 printf 'pyenv:%s\n' "$*" >> "$ZSH_TEST_LOG"
-if [[ ${1:-} == init ]]; then
-    printf 'pyenv() { command pyenv "$@"; }\n'
-fi
+case ${1:-} in
+    init)
+        printf 'pyenv() { command pyenv "$@"; }\n'
+        if [[ " $* " != *' --no-rehash '* ]]; then
+            printf 'command pyenv rehash\n'
+        fi
+        ;;
+    rehash)
+        printf '#!/bin/sh\nprintf "shim ready\\n"\n' > "$PYENV_ROOT/shims/joe-python-tool"
+        chmod +x "$PYENV_ROOT/shims/joe-python-tool"
+        ;;
+esac
 PYENV
     chmod +x "$ZSH_HOME/.pyenv/bin/pyenv"
     run_zsh -i -c 'print -r -- JOE_ZSH_OK' > "$ZSH_BOX/runtime.out"
     assert_clean_startup "$ZSH_BOX/zsh-runtime.err" "优化后的启动产生错误"
-    [[ $(cat "$ZSH_LOG") == $'omz\np10k\np10k-config\nfzf-completion\nfzf-bindings\ncustom\nautosuggestions\nhighlighting' ]] || fail "组件重复加载、顺序错误或启动时加载了 nvm/pyenv: $(cat "$ZSH_LOG")"
+    [[ $(cat "$ZSH_LOG") == $'instant:4\nomz\np10k:4\np10k-config\nfzf-completion\nfzf-bindings\ncustom\nautosuggestions\nhighlighting' ]] || fail "组件重复加载、顺序错误或启动时加载了 nvm/pyenv: $(cat "$ZSH_LOG")"
     # compinit 的"不安全目录"提示会与后续输出拼在同一行, 故用子串匹配
     grep -q 'JOE_ZSH_OK' "$ZSH_BOX/runtime.out" || fail "交互式 shell 启动失败"
     : > "$ZSH_LOG"
-    run_zsh -i -c 'nvm --version; nvm --version; pyenv --version' > "$ZSH_BOX/runtime.out"
+    ZSH_WORKER_OVERRIDE=8 run_zsh -i -c 'nvm --version; nvm --version; pyenv --version
+        (( ! $+commands[joe-python-tool] )) || exit 1
+        pyenv rehash && [[ $(joe-python-tool) == "shim ready" ]]' > "$ZSH_BOX/runtime.out" || {
+        cat "$ZSH_BOX/runtime.out" "$ZSH_BOX/zsh-runtime.err" >&2
+        fail "Pyenv 应仅在显式 rehash 后生成可执行入口"
+    }
+    grep -qx 'instant:8' "$ZSH_LOG" && grep -qx 'p10k:8' "$ZSH_LOG" || fail "Git 状态线程数覆盖未生效"
     [[ $(grep -c '^nvm-init$' "$ZSH_LOG") -eq 1 ]] || fail "nvm 按需初始化未只执行一次"
     grep -q '^pyenv:init ' "$ZSH_LOG" || fail "pyenv 未按需初始化"
     grep -q '^pyenv:--version$' "$ZSH_LOG" || fail "pyenv 初始化后未派发请求"

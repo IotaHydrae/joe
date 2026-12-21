@@ -24,6 +24,12 @@ USER_START = '# >>> joe user configuration >>>'
 USER_END = '# <<< joe user configuration <<<'
 GENERATED_END = '\n# <<< joe generated configuration <<<\n'
 LEGACY_GENERATED_END = '\nunset _joe_source\n'
+LEGACY_PYENV_BLOCK = (
+    '\nexport PYENV_ROOT="$HOME/.pyenv"\n'
+    '[[ -d $PYENV_ROOT/bin ]] && export PATH="$PYENV_ROOT/bin:$PATH"\n'
+    'eval "$(pyenv init - zsh)"\n'
+    'eval "$(pyenv virtualenv-init -)"\n'
+)
 OLD_DEFAULTS = [
     'git', 'sudo', 'extract', 'colored-man-pages', 'colorize', 'z', 'history',
     'aliases', 'dirhistory', 'web-search', 'command-not-found', 'you-should-use',
@@ -211,6 +217,8 @@ def render_config(template: str, old: str, home: Path, p10k: bool, defaults: boo
             _, end, appended = old_after.partition(LEGACY_GENERATED_END)
         if not end:
             raise ValueError('Cannot find the end of the generated zsh config. Check it before retrying.')
+        # The old Python installer could append its eager init after the managed config.
+        appended = appended.replace(LEGACY_PYENV_BLOCK, '', 1)
         old_before = old_before.replace('\nplugins=("${_joe_plugins[@]}")\n', '\n', 1)
         plugins, _ = extract_plugin_list(old_before)
     else:

@@ -2,8 +2,12 @@
 # Optional machine-specific overrides can also live in ~/.zshrc.local.
 
 JOE_ZSH_USE_P10K=1
-if (( JOE_ZSH_USE_P10K )) && [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
-    source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
+if (( JOE_ZSH_USE_P10K )); then
+    # Set the worker limit before instant prompt can start gitstatus.
+    GITSTATUS_NUM_THREADS=${GITSTATUS_NUM_THREADS:-4}
+    if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
+        source "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh"
+    fi
 fi
 
 # Keep command lookup fast without initializing version managers at startup.
@@ -80,7 +84,9 @@ fi
 if (( $+commands[pyenv] )); then
     pyenv() {
         unfunction pyenv
-        source <(command pyenv init - zsh) || return $?
+        # Reuse Zsh's unique PATH and leave shim refreshes to pyenv install or rehash.
+        path=("$PYENV_ROOT/shims" "${path[@]}")
+        source <(command pyenv init - zsh --no-push-path --no-rehash) || return $?
         if [[ -d "$PYENV_ROOT/plugins/pyenv-virtualenv" ]]; then
             source <(command pyenv virtualenv-init -) || return $?
         fi

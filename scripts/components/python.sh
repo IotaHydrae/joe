@@ -43,17 +43,20 @@ component_python_install() {
         load_pyenv
     fi
 
-    # 片段要匹配实际写入的配置文件: 写进 .bashrc 就用 bash 初始化, 否则 zsh
-    local rc shell_name=zsh
+    # Joe's Zsh template already adds the pyenv paths and initializes on demand.
+    local rc init_args
     rc=$(pick_shell_rc)
-    case "$rc" in
-        */.bashrc|*/.bash_profile) shell_name=bash ;;
-    esac
-    append_shell_cfg "$(printf '%s\n' \
-        'export PYENV_ROOT="$HOME/.pyenv"' \
-        '[[ -d $PYENV_ROOT/bin ]] && export PATH="$PYENV_ROOT/bin:$PATH"' \
-        "eval \"\$(pyenv init - $shell_name)\"" \
-        'eval "$(pyenv virtualenv-init -)"')"
+    if ! grep -Fxq '# <<< joe generated configuration <<<' "$rc" 2>/dev/null; then
+        case "$rc" in
+            */.bashrc|*/.bash_profile) init_args='bash' ;;
+            *) init_args='zsh --no-rehash' ;;
+        esac
+        append_shell_cfg "$(printf '%s\n' \
+            'export PYENV_ROOT="$HOME/.pyenv"' \
+            '[[ -d $PYENV_ROOT/bin ]] && export PATH="$PYENV_ROOT/bin:$PATH"' \
+            "eval \"\$(pyenv init - $init_args)\"" \
+            'eval "$(pyenv virtualenv-init -)"')"
+    fi
 
     ok "pyenv 配置完成"
     info "注意: 使用以下命令安装 Python 版本:"
