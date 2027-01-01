@@ -71,10 +71,12 @@ usage() {
       diff               对比配置差异
 
   doctor             环境检查
+      --project <目录>   检查项目已选技能及其链接 (默认当前目录)
       [--json]           JSON 格式输出
 
   status             显示所有组件安装状态
-      [--short]          单行输出 (tools 14/14 | mcp 0/7 | skills 150/150)
+      --project <目录>   统计指定项目的技能 (默认当前目录)
+      [--short]          单行输出 (tools 15/15 | mcp 0/7 | skills 150/150)
 
   update             更新工具链、AI CLI 与 joe 仓库
 
@@ -221,17 +223,6 @@ SCRIPTS_DIR="$ROOT_DIR/scripts"
 COMMANDS_DIR="$SCRIPTS_DIR/commands"
 UI_DIR="$SCRIPTS_DIR/ui"
 
-# 加载库函数
-load_libs() {
-    local lib_dir="$SCRIPTS_DIR/lib"
-    for lib in distro.sh github.sh ghostty.sh node.sh deps.sh; do
-        if [ -f "$lib_dir/$lib" ]; then
-            # shellcheck disable=SC1090
-            . "$lib_dir/$lib"
-        fi
-    done
-}
-
 # 命令路由
 route_command() {
     case "$COMMAND" in
@@ -263,7 +254,7 @@ route_command() {
         tools)
             # 开发工具管理
             if [ -f "$COMMANDS_DIR/tools.sh" ]; then
-                bash "$COMMANDS_DIR/tools.sh" "${COMMAND_ARGS[@]}"
+                exec bash "$COMMANDS_DIR/tools.sh" "${COMMAND_ARGS[@]}"
             else
                 # 回退到旧脚本
                 exec bash "$SCRIPTS_DIR/install_devtools.sh" "${COMMAND_ARGS[@]}"
@@ -277,7 +268,7 @@ route_command() {
         mcp)
             # MCP 服务器管理
             if [ -f "$COMMANDS_DIR/mcp.sh" ]; then
-                bash "$COMMANDS_DIR/mcp.sh" "${COMMAND_ARGS[@]}"
+                exec bash "$COMMANDS_DIR/mcp.sh" "${COMMAND_ARGS[@]}"
             else
                 exec bash "$SCRIPTS_DIR/install_mcp_servers.sh" "${COMMAND_ARGS[@]}"
             fi
@@ -286,7 +277,7 @@ route_command() {
         skills)
             # Skills 管理
             if [ -f "$COMMANDS_DIR/skills.sh" ]; then
-                bash "$COMMANDS_DIR/skills.sh" "${COMMAND_ARGS[@]}"
+                exec bash "$COMMANDS_DIR/skills.sh" "${COMMAND_ARGS[@]}"
             else
                 exec bash "$SCRIPTS_DIR/install_skills.sh" "${COMMAND_ARGS[@]}"
             fi
@@ -305,7 +296,7 @@ route_command() {
         status)
             # 显示所有组件状态
             if [ -f "$COMMANDS_DIR/status.sh" ]; then
-                bash "$COMMANDS_DIR/status.sh" "${COMMAND_ARGS[@]}"
+                exec bash "$COMMANDS_DIR/status.sh" "${COMMAND_ARGS[@]}"
             else
                 info "未找到 status 实现, 请使用以下命令查看："
                 printf "  ./install.sh tools list\n"
@@ -359,5 +350,4 @@ route_command() {
 
 
 # 主入口
-load_libs
 route_command

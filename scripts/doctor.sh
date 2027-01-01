@@ -9,7 +9,7 @@
 #   ./install.sh doctor --mcp        # 额外实际连接每个 MCP (慢, 每个约 10-30s)
 #   ./install.sh doctor --quiet      # 只输出问题项
 #   ./install.sh doctor --json       # 机器可读输出
-#   ./install.sh doctor --project <目录>  # 检查该项目的代理技能 (缺省 = 当前目录)
+#   ./install.sh doctor --project <目录>  # 检查项目已选技能和链接 (缺省 = 当前目录)
 #
 # 退出码: 0 = 无失败项, 1 = 有失败项(缺失/不可用)
 # 未安装的 AI CLI、桌面 AI 工具和未选择的 MCP 记为跳过, 不算失败。
@@ -44,7 +44,7 @@ while [ "$#" -gt 0 ]; do
         --json)  JSON=true; shift ;;
         --project)
             PROJECT_DIR="${2:-}"
-            if [ -z "$PROJECT_DIR" ]; then
+            if [[ -z $PROJECT_DIR || $PROJECT_DIR == -* ]]; then
                 echo "错误: --project 需要项目目录" >&2
                 exit 2
             fi
@@ -66,6 +66,12 @@ JSON_ITEMS=()
 # 体检辅助函数由 scripts/lib/doctor_checks.sh 提供
 # shellcheck source=lib/doctor_checks.sh
 . "$SCRIPT_DIR/lib/doctor_checks.sh"
+# shellcheck source=lib/agents.sh
+. "$SCRIPT_DIR/lib/agents.sh"
+# shellcheck source=lib/skills.sh
+. "$SCRIPT_DIR/lib/skills.sh"
+# shellcheck source=lib/mcp_clients.sh
+. "$SCRIPT_DIR/lib/mcp_clients.sh"
 
 # ---------------------------------------------------------------------------
 # 1. 系统信息与兼容性
@@ -225,69 +231,6 @@ EXPECTED_MCPS="$(expected_mcps || true)"
 if [ -z "$EXPECTED_MCPS" ]; then
     record warn "MCP 清单" "无法从 install_mcp_servers.sh 读取"
 else
-    # 列出某个客户端已配置的 MCP: 每行 name<TAB>command
-    list_client_mcps() {
-        python3 - "$1" "$2" << 'PY'
-import json, os, re, sys
-
-kind, path = sys.argv[1], sys.argv[2]
-if not os.path.exists(path):
-    sys.exit(0)
-
-def emit(name, command):
-    if name:
-        sys.stdout.write("%s\t%s\n" % (name, command or ""))
-
-def command_of(entry):
-    if not isinstance(entry, dict):
-        return ""
-    raw = entry.get("command")
-    if isinstance(raw, str):
-        return raw
-    if isinstance(raw, list) and raw:
-        return str(raw[0])
-    if isinstance(raw, dict):
-        return str(raw.get("path") or raw.get("command") or "")
-    return ""
-
-try:
-    if kind == "toml":
-        text = open(path, encoding="utf-8").read()
-        pattern = re.compile(r"(?m)^\[mcp_servers\.([^\]]+)\][ \t]*$(.*?)(?=^\[|\Z)", re.S)
-        for match in pattern.finditer(text):
-            body = match.group(2)
-            cmd = ""
-            for line in body.splitlines():
-                stripped = line.strip()
-                if stripped.startswith("command") and "=" in stripped:
-                    cmd = stripped.split("=", 1)[1].strip().strip('"').strip("'")
-                    break
-            emit(match.group(1).strip(), cmd)
-    else:
-        bucket = {
-            "claude": "mcpServers",
-            "gemini": "mcpServers",
-            "zed": "context_servers",
-            "vscode": "servers",
-            "mimo": "mcp",
-            "opencode": "mcp",
-        }[kind]
-        raw = open(path, encoding="utf-8-sig").read()
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError:
-            raw = re.sub(r"/\*.*?\*/", "", raw, flags=re.S)
-            raw = re.sub(r"(^|[^\\:])//.*?$", r"\1", raw, flags=re.M)
-            data = json.loads(raw)
-        servers = data.get(bucket) or {}
-        if isinstance(servers, dict):
-            for name, entry in servers.items():
-                emit(name, command_of(entry))
-except Exception:
-    sys.exit(2)
-PY
-    }
-
     command_usable() {
         local cmd="$1"
         [ -n "$cmd" ] || return 1
@@ -299,8 +242,13 @@ PY
 
     report_client_mcps() {
         local label="$1" kind="$2" path="$3"
-        local rows rc=0 missing="" intel=0 cmd
-        rows="$(list_client_mcps "$kind" "$path")" || rc=$?
+        local rows rc=0 missing="" intel=0 cmd m id
+        local -A commands=()
+        if [ ! -f "$path" ]; then
+            record warn "$label MCP" "已安装客户端, 但还没有 MCP 配置"
+            return
+        fi
+        rows="$(mcp_config inspect "$kind" "$path")" || rc=$?
         if [ "$rc" -ne 0 ]; then
             record fail "$label MCP 配置" "无法解析 $path"
             return
@@ -309,9 +257,12 @@ PY
             record warn "$label MCP" "已安装客户端, 但还没有 MCP 配置"
             return
         fi
+        while IFS=$'\t' read -r id cmd; do
+            [[ $id =~ ^[a-zA-Z0-9_-]+$ ]] || continue
+            commands[$id]="$cmd"
+        done <<< "$rows"
         for m in $EXPECTED_MCPS; do
-            cmd="$(printf '%s\n' "$rows" | awk -F '\t' -v id="$m" '$1 == id { print $2; exit }')"
-            if ! printf '%s\n' "$rows" | awk -F '\t' -v id="$m" '$1 == id { found=1 } END { exit !found }'; then
+            if [[ ! ${commands[$m]+defined} ]]; then
                 case " $m " in
                     *" codebase-memory-mcp "*|*" codegraph "*|*" serena "*) ;;
                     *) missing="$missing $m" ;;
@@ -321,6 +272,7 @@ PY
             case "$m" in
                 codebase-memory-mcp|codegraph|serena) intel=$((intel + 1)) ;;
             esac
+            cmd="${commands[$m]}"
             if command_usable "$cmd"; then
                 record ok "$label: $m"
             else
@@ -344,7 +296,7 @@ PY
         report_client_mcps codex toml "$HOME/.codex/config.toml"
     fi
     if find_bin mimo >/dev/null 2>&1; then
-        report_client_mcps mimo mimo "$HOME/.config/mimocode/mimocode.jsonc"
+        report_client_mcps mimo mimo "${MIMO_CONFIG:-$HOME/.config/mimocode/mimocode.jsonc}"
     fi
     if find_bin gemini >/dev/null 2>&1; then
         report_client_mcps gemini gemini "$HOME/.gemini/settings.json"
@@ -383,7 +335,9 @@ if $CHECK_MCP_CONN; then
         FAILED_CONN="$(printf '%s\n' "$MCP_OUT" | grep -E '✘|Failed' || true)"
         if [ -n "$FAILED_CONN" ]; then
             record fail "MCP 连接" "${CONNECTED:-0} 个已连接, 有服务器连接失败"
-            printf '%s\n' "$FAILED_CONN" | head -5 | sed 's/^/      /'
+            if ! $JSON; then
+                printf '%s\n' "$FAILED_CONN" | head -5 | sed 's/^/      /'
+            fi
         elif [ "${CONNECTED:-0}" -gt 0 ]; then
             record ok "MCP 连接" "${CONNECTED} 个已连接"
         else
@@ -396,48 +350,55 @@ fi
 # 7. 代理技能
 # ---------------------------------------------------------------------------
 section "代理技能"
-EXPECTED_SKILLS="$(expected_skills || true)"
-if [ -z "$EXPECTED_SKILLS" ]; then
+mapfile -t EXPECTED_SKILLS < <(expected_skills)
+if [ "${#EXPECTED_SKILLS[@]}" -eq 0 ]; then
     record warn "技能清单" "skills/ 下没有技能"
 else
-    for d in $(skill_dirs); do
-        label="$(echo "$d" | sed "s|$HOME/||")"
-        if [ ! -d "$d" ]; then
+    set_skill_dirs "$PROJECT_DIR"
+    # 只校验这个项目选择过的技能，也纳入实体副本丢失后残留的链接。
+    project_skills=()
+    for s in "${EXPECTED_SKILLS[@]}"; do
+        for d in "$SKILL_ROOT" "${SKILL_LINK_DIRS[@]}"; do
+            if [[ -e $d/$s || -L $d/$s ]]; then
+                project_skills+=("$s")
+                break
+            fi
+        done
+    done
+    for d in "$SKILL_ROOT" "${SKILL_LINK_DIRS[@]}"; do
+        label="${d#"$HOME"/}"
+        if [ "${#project_skills[@]}" -eq 0 ]; then
             record skip "$label" "未安装技能（可选）"
             continue
         fi
         missing=""
-        for s in $EXPECTED_SKILLS; do
-            [ -f "$d/$s/SKILL.md" ] || missing="$missing $s"
+        for s in "${project_skills[@]}"; do
+            if [ "$d" = "$SKILL_ROOT" ]; then
+                [[ -f $d/$s/SKILL.md && ! -L $d/$s ]] || missing+=" $s"
+            else
+                [[ -L $d/$s && $d/$s -ef $SKILL_ROOT/$s ]] || missing+=" $s"
+            fi
         done
         if [ -z "$missing" ]; then
-            record ok "$label" "$(printf '%s' "$EXPECTED_SKILLS" | wc -w) 个技能就绪"
+            record ok "$label" "${#project_skills[@]} 个技能就绪"
         else
-            record fail "$label" "缺少:$missing (运行 ./install.sh skills)"
+            record fail "$label" "缺失或链接异常:$missing (运行 ./install.sh skills --project <目录> install$missing)"
         fi
     done
 fi
 
 # ---------------------------------------------------------------------------
-# 8. 前端校验 (frontmatter 是否合法)
+# 8. 技能定义校验
 # ---------------------------------------------------------------------------
 section "技能定义校验"
-bad=0
-for s in $EXPECTED_SKILLS; do
+for s in "${EXPECTED_SKILLS[@]}"; do
     f="$REPO_ROOT/skills/$s/SKILL.md"
-    [ -f "$f" ] || continue
-    if ! head -1 "$f" | grep -qE '^---[[:space:]]*$'; then
-        record fail "$s frontmatter" "缺少 YAML frontmatter"; bad=1; continue
+    if read_skill_header "$f"; then
+        record ok "$s"
+    else
+        record fail "$s frontmatter" "$SKILL_ERROR"
     fi
-    if ! awk 'NR==1{f=1;next} f&&/^---/{exit} f&&/^name:/{found=1} END{exit !found}' "$f"; then
-        record fail "$s frontmatter" "缺少 name"; bad=1; continue
-    fi
-    if ! awk 'NR==1{f=1;next} f&&/^---/{exit} f&&/^description:/{found=1} END{exit !found}' "$f"; then
-        record fail "$s frontmatter" "缺少 description"; bad=1; continue
-    fi
-    record ok "$s"
 done
-[ "$bad" = "0" ] && $QUIET || true
 
 # ---------------------------------------------------------------------------
 # 9. 代理连通性 (可选)
@@ -456,7 +417,7 @@ fi
 # ---------------------------------------------------------------------------
 if $JSON; then
     printf '{"pass":%d,"skip":%d,"warn":%d,"fail":%d,"items":[%s]}\n' \
-        "$PASS" "$SKIP" "$WARN" "$FAIL" "$(IFS=,; echo "${JSON_ITEMS[*]}")"
+        "$PASS" "$SKIP" "$WARN" "$FAIL" "$(IFS=,; printf '%s' "${JSON_ITEMS[*]}")"
 else
     printf '\n%s\n' "$(c_b '── 汇总 ──')"
     printf '  %s 通过   %s 跳过   %s 警告   %s 失败\n' \

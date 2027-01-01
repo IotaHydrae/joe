@@ -11,6 +11,19 @@ section() {
     $QUIET || printf '\n%s\n' "$(c_b "── $* ──")"
 }
 
+# 即使 python3 缺失，体检也应能输出合法 JSON。
+escape_json_string() {
+    local -n value="$1"
+    local control escaped
+    value=${value//\\/\\\\}
+    value=${value//\"/\\\"}
+    while [[ $value =~ [$'\001'-$'\037'] ]]; do
+        control=${BASH_REMATCH[0]}
+        printf -v escaped '\\u%04x' "'$control"
+        value=${value//"$control"/"$escaped"}
+    done
+}
+
 # 记录结果: ok|fail|warn|skip  <名称>  <详情>
 record() {
     local status="$1" name="$2" detail="${3:-}"
@@ -20,9 +33,14 @@ record() {
         skip) SKIP=$((SKIP + 1)) ;;
         fail) FAIL=$((FAIL + 1)); FAILED_ITEMS+=("$name${detail:+ — $detail}") ;;
     esac
-    JSON_ITEMS+=("$(printf '{"status":"%s","name":"%s","detail":"%s"}' \
-        "$status" "${name//\"/}" "${detail//\"/}")")
-    $JSON && return 0
+    if $JSON; then
+        local item
+        escape_json_string name
+        escape_json_string detail
+        printf -v item '{"status":"%s","name":"%s","detail":"%s"}' "$status" "$name" "$detail"
+        JSON_ITEMS+=("$item")
+        return 0
+    fi
     if $QUIET && { [ "$status" = "ok" ] || [ "$status" = "skip" ]; }; then return 0; fi
     local mark
     case "$status" in
@@ -49,7 +67,7 @@ find_bin() {
     [ -x "$HOME/.grok/bin/$name" ] && { echo "$HOME/.grok/bin/$name"; return 0; }
     [ -x "$HOME/.pyenv/bin/$name" ] && { echo "$HOME/.pyenv/bin/$name"; return 0; }
     [ -x "$HOME/.pyenv/shims/$name" ] && { echo "$HOME/.pyenv/shims/$name"; return 0; }
-    for f in "$HOME"/.nvm/versions/node/*/bin/"$name"; do
+    for f in "${NVM_DIR:-$HOME/.nvm}"/versions/node/*/bin/"$name"; do
         [ -x "$f" ] && { echo "$f"; return 0; }
     done
     return 1
@@ -118,18 +136,7 @@ expected_skills() {
     local d
     for d in "$REPO_ROOT"/skills/*/SKILL.md; do
         [ -f "$d" ] || continue
-        basename "$(dirname "$d")"
+        d="${d%/SKILL.md}"
+        printf '%s\n' "${d##*/}"
     done
-}
-
-# 代理端技能目录 (项目级: 实体副本在 <project>/.agents/skills, 其余为符号链接)
-skill_dirs() {
-    echo "$PROJECT_DIR/.agents/skills"
-    find_bin claude >/dev/null 2>&1 && echo "$PROJECT_DIR/.claude/skills"
-    find_bin codex  >/dev/null 2>&1 && echo "$PROJECT_DIR/.codex/skills"
-    find_bin grok   >/dev/null 2>&1 && echo "$PROJECT_DIR/.grok/skills"
-    if find_bin copilot >/dev/null 2>&1 || [ -d "$HOME/.copilot" ]; then
-        echo "$PROJECT_DIR/.copilot/skills"
-    fi
-    return 0
 }

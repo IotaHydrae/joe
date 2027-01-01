@@ -51,11 +51,12 @@ EOF
 # 安装器失败时返回 n/a, 不能把 "n/a" 拼接到已经算出的计数后面
 count_installed() {
     local yes="$1" no="$2" script="$3" listing
+    shift 3
     if [ ! -f "$script" ]; then
         printf "n/a"
         return 0
     fi
-    if ! listing=$(bash "$script" --list --project "$PROJECT_DIR" 2>/dev/null); then
+    if ! listing=$(bash "$script" --list "$@" 2>/dev/null); then
         printf "n/a"
         return 0
     fi
@@ -71,7 +72,7 @@ while [ "$#" -gt 0 ]; do
         --short) SHORT=true; shift ;;
         --project)
             PROJECT_DIR="${2:-}"
-            if [ -z "$PROJECT_DIR" ]; then
+            if [[ -z $PROJECT_DIR || $PROJECT_DIR == -* ]]; then
                 printf "错误: --project 需要项目目录\n" >&2
                 exit 1
             fi
@@ -85,7 +86,7 @@ done
 # 工具域直接用 deps.sh 的判定
 tools="$(count_installed_tools)"
 mcp="$(count_installed '已配置' '未配置' "$MCP_SCRIPT")"
-skills="$(count_installed '已安装' '未安装' "$SKILLS_SCRIPT")"
+skills="$(count_installed '已安装' '未安装' "$SKILLS_SCRIPT" --project "$PROJECT_DIR")"
 
 rc=0
 if [[ $mcp == n/a || $skills == n/a ]]; then

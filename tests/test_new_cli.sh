@@ -502,11 +502,13 @@ test_status_summary() {
     skills="$tmp/skills_list.sh"
     cat > "$mcp" <<'LIST'
 #!/usr/bin/env bash
+[[ $# == 1 && $1 == --list ]] || exit 1
 printf '  filesystem  已配置 文件操作\n'
 printf '  git         未配置 Git 操作\n'
 LIST
     cat > "$skills" <<'LIST'
 #!/usr/bin/env bash
+[[ $# == 3 && $1 == --list && $2 == --project && $3 == "my project" ]] || exit 1
 printf '  gdb         已安装 [debugging] GDB\n'
 printf '  cmake       未安装 [build] CMake\n'
 printf '  ninja       未安装 [build] Ninja\n'
@@ -515,7 +517,7 @@ printf '  /home/example/.agents/skills\n'
 LIST
     chmod +x "$mcp" "$skills"
 
-    out=$(MCP_SCRIPT="$mcp" SKILLS_SCRIPT="$skills" timeout 60 bash install.sh status --short 2>&1) || true
+    out=$(MCP_SCRIPT="$mcp" SKILLS_SCRIPT="$skills" timeout 60 bash install.sh status --short --project 'my project' 2>&1) || true
     if [[ $out == *"mcp 1/2"* && $out == *"skills 1/3"* ]]; then
         test_pass "status 只按状态列计数 (忽略安装位置段落)"
     else
@@ -529,6 +531,12 @@ LIST
         test_fail "status 未拒绝未知选项: $out"
     fi
 
+    if MCP_SCRIPT="$mcp" SKILLS_SCRIPT="$skills" timeout 10 bash install.sh status --project --short >/dev/null 2>&1; then
+        test_fail "status 不应将 --short 视为项目目录"
+    else
+        test_pass "status 拒绝缺失的项目路径"
+    fi
+
     # 安装器 --list 失败时显示 n/a 并返回非零, 不能把 "n/a" 粘在计数后面
     cat > "$tmp/mcp_fail.sh" <<'FAIL'
 #!/usr/bin/env bash
@@ -537,8 +545,8 @@ exit 1
 FAIL
     chmod +x "$tmp/mcp_fail.sh"
     local rc=0
-    out=$(MCP_SCRIPT="$tmp/mcp_fail.sh" SKILLS_SCRIPT="$skills" timeout 60 bash install.sh status --short 2>&1) || rc=$?
-    if [[ $rc -eq 1 && $out == *"mcp n/a"* && $out != *"/n/a"* ]]; then
+    out=$(MCP_SCRIPT="$tmp/mcp_fail.sh" SKILLS_SCRIPT="$skills" timeout 60 bash install.sh status --short --project 'my project' 2>&1) || rc=$?
+    if [[ $rc -eq 1 && $out == *"mcp n/a"* && $out == *"skills 1/3"* && $out != *"/n/a"* ]]; then
         test_pass "status 降级为 n/a 并返回 1"
     else
         test_fail "status 降级行为不符 (rc=$rc, 输出=$out)"
@@ -1084,7 +1092,7 @@ test_update_log() {
 test_doctor() {
     test_info "测试 doctor 体检命令 (json/quiet/help)"
 
-    local out rc h lines json_fail
+    local out rc h lines json_fail bin cmd project
     rc=0
     out=$(timeout 30 bash scripts/doctor.sh --help </dev/null 2>&1) || rc=$?
     if [[ $rc -eq 0 && $out == *"joe doctor"* && $out == *"--json"* ]]; then
@@ -1093,9 +1101,26 @@ test_doctor() {
         test_fail "doctor --help 不符 (rc=$rc)"
     fi
 
-    h="$(mktemp -d)"
+    make_tmp -d; h=$TMP_PATH
+    bin="$h/bin"
+    project="$h/"$'test "project"\\a\tb'
+    mkdir -p "$bin" "$project/.agents/skills/gdb" "$project/.claude/skills" "$project/.codex/skills"
+    cp skills/gdb/SKILL.md "$project/.agents/skills/gdb/"
+    ln -s ../../.agents/skills/gdb "$project/.claude/skills/gdb"
+    ln -s ../../missing "$project/.codex/skills/gdb"
+    # 仅允许体检必需的工具，避免联网或唤起本机客户端。
+    for cmd in bash timeout dirname uname df awk head sed grep python3; do
+        ln -s "$(command -v "$cmd")" "$bin/$cmd"
+    done
+    printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/curl"
+    printf '#!/usr/bin/env bash\nif [[ $1 == mcp ]]; then echo "Failed: test"; fi\n' > "$bin/claude"
+    chmod +x "$bin/curl" "$bin/claude"
+    ln -s claude "$bin/codex"
+    mkdir -p "$h/.codex"
+    printf '%s\n' '[mcp_servers.git]' 'command = "bash"' > "$h/.codex/config.toml"
+    printf '%s\n' '{ // config' '"mcpServers":{"memory":{"command":"bash","url":"https://test//ok"},},}' > "$h/.claude.json"
     rc=0
-    out=$(HOME="$h" timeout 180 bash scripts/doctor.sh --json </dev/null 2>&1) || rc=$?
+    out=$(env -i HOME="$h" LC_ALL=C.UTF-8 PATH="$bin" timeout 30 bash scripts/doctor.sh --json --mcp --project "$project" </dev/null 2>&1) || rc=$?
     lines=$(printf '%s\n' "$out" | grep -c . || true)
     if json_fail=$(python3 -c 'import json,sys
 j = json.load(sys.stdin); print(j["fail"])' <<< "$out" 2>/dev/null) \
@@ -1112,8 +1137,22 @@ j = json.load(sys.stdin); print(j["fail"])' <<< "$out" 2>/dev/null) \
         test_fail "doctor --json 不是合法单行 JSON: $(printf '%s' "$out" | head -c 200)"
     fi
 
+    if python3 -c 'import json, sys
+items = {x["name"]: x for x in json.load(sys.stdin)["items"]}
+for directory in (".agents", ".claude"):
+    row = items[sys.argv[1] + "/" + directory + "/skills"]
+    assert row["status"] == "ok" and row["detail"].startswith("1 ")
+assert items[sys.argv[1] + "/.codex/skills"]["status"] == "fail"
+assert items["claude: memory"]["status"] == "ok"
+assert items["codex: git"]["status"] == "ok"
+assert items["MCP 连接"]["status"] == "fail"' "${project#"$h"/}" <<< "$out"; then
+        test_pass "doctor 正确转义项目路径，只检查已选技能并识别损坏的链接"
+    else
+        test_fail "doctor 项目技能或 MCP 连接诊断不符"
+    fi
+
     # quiet: 只保留汇总头, 不再输出各分区头
-    out=$(HOME="$h" timeout 180 bash scripts/doctor.sh --quiet </dev/null 2>&1) || true
+    out=$(env -i HOME="$h" LC_ALL=C.UTF-8 PATH="$bin" timeout 30 bash scripts/doctor.sh --quiet </dev/null 2>&1) || true
     if [[ $out == *"── 汇总 ──"* && $out != *"── 系统信息与兼容性 ──"* && $out != *"── 基础工具 ──"* ]]; then
         test_pass "doctor --quiet 只保留汇总不打印分区头"
     else

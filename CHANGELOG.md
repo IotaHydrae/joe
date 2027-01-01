@@ -7,6 +7,9 @@
 - `update`（`update-all.sh`）持久化更新日志：每轮把逐项结果追加到 `${XDG_STATE_HOME:-~/.local/state}/joe/update.log`，成功项带更新后版本；`JOE_UPDATE_LOG` 覆盖路径、`--dry-run` 不写、flock 防并发交错。
 
 ### 修复
+- 技能菜单先确认项目，`quick-start` 在启动目录安装和检查技能，在主目录或根目录跳过技能安装。项目内使用相对链接，支持带空格的路径和整体搬迁。
+- `doctor` 只检查项目已选技能的副本和链接，`--json --mcp` 保持单行 JSON 并保留路径里的特殊字符。
+- `status`、技能列表和体检减少重复的目录探测和进程启动。MCP 列表批量读取客户端配置，工具菜单在本次选择期间复用版本查询结果。
 - 主菜单「休闲娱乐」移除过期的「(占位)」标注，现为 Steam 与游戏工具。
 - Zsh 默认限制每个 Powerlevel10k Git 状态进程的并发，Pyenv 不再在初始化时重建 shims；Python 安装不覆盖 Joe 的按需初始化。
 
