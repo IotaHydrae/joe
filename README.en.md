@@ -153,9 +153,9 @@ Installed Gemini CLI, OpenCode, Grok Build, Zed, and VS Code receive the same MC
 ```
 
 The `./install.sh mcp` TUI groups servers into files/repos, memory/docs and code
-intelligence (pick one), shows whether each entry is already configured in the
-installed AI CLIs, and reports the Node/npx dependency in the status bar. When
-npx is missing it tells you to run `./install.sh tools install node` first.
+intelligence (pick one). If npx is missing, run `./install.sh tools install node` first.
+
+`mcp list` and the menu read client settings in a single batch each time they open. A service counts as configured when joe detects at least one supported client and finds the service in every detected client. To test actual Claude Code connections, run `./install.sh doctor --mcp`.
 
 **Tip**: When first using code intelligence MCPs, tell the AI to "index this project".
 

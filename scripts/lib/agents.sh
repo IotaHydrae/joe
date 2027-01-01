@@ -13,8 +13,9 @@ _has_bin() {
     [ -x "$HOME/.local/bin/$name" ] && return 0
     [ -x "$HOME/.mimocode/bin/$name" ] && return 0   # MiMo Code 官方安装路径
     [ -x "$HOME/.grok/bin/$name" ] && return 0       # Grok Build 官方安装路径
-    local f
-    for f in "$HOME"/.nvm/versions/node/*/bin/"$name"; do
+    local f nvm_dir="${NVM_DIR:-$HOME/.nvm}"
+    [ -x "$nvm_dir/current/bin/$name" ] && return 0
+    for f in "$nvm_dir"/versions/node/*/bin/"$name"; do
         [ -x "$f" ] && return 0
     done
     return 1

@@ -25,7 +25,7 @@
 #
 # 新增 MCP 服务器:
 #   1. 添加 install_<name>_mcp() 函数
-#   2. 把 id 加入 MCP_IDS_AVAILABLE, 并在 tui_component_installed / _name 中登记
+#   2. 把 id 加入 MCP_IDS_AVAILABLE, 并在 tui_component_name 中登记
 #   3. 加入参数解析 case 与主流程 case
 #
 # 依赖: git, curl, npx (Node 18+), python3 (Claude/MiMo 配置), 已装的 AI CLI
@@ -90,7 +90,7 @@ require_npx() {
     _has_bin npx || die "需要 Node/npx (请先运行 install_devtools.sh --node)"
 }
 
-# 各代理的 MCP 配置写入 (claude_user_has_mcp / sync_stdio_client / mcp_add_* / mimo_config / mcp_add_all)
+# 各代理的 MCP 配置读写
 # shellcheck source=lib/mcp_clients.sh
 . "$SCRIPT_DIR/lib/mcp_clients.sh"
 
@@ -277,122 +277,54 @@ install_serena_mcp() {
 # MCP 组件定义 (供 --list 与调用方使用)
 MCP_IDS_AVAILABLE=(filesystem git memory codebase-memory-mcp context7 codegraph serena)
 
-claude_has_mcp() {
-    claude_user_has_mcp "$1"
-}
+# 一次查询取各客户端已配置服务的交集，不在两次调用之间缓存状态。
+configured_mcps() {
+    local -a configs=() probe=(codex mcp list)
+    local ids="${MCP_IDS_AVAILABLE[*]}" cfg output name id matched='' found=false
 
-codex_has_mcp() {
-    has_codex || return 1
-    codex mcp list 2>/dev/null | grep -qE "^\s*$1\s"
-}
-
-mimo_has_mcp() {
-    has_mimo || return 1
-    mimo_config has "${MIMO_CONFIG:-$HOME/.config/mimocode/mimocode.jsonc}" "$1"
-}
-
-tui_component_installed() {
-    local id="$1" found=false
-    if has_claude; then
-        claude_has_mcp "$id" || return 1
-        found=true
-    fi
     if has_codex; then
-        codex_has_mcp "$id" || return 1
         found=true
-    fi
-    if has_gemini; then
-        gemini_has_mcp "$id" || return 1
-        found=true
-    fi
-    if has_opencode; then
-        opencode_has_mcp "$id" || return 1
-        found=true
+        # 兼容仅通过旧版 nvm.sh 暴露的 Codex。
+        command -v codex >/dev/null 2>&1 || load_nvm
+        command -v timeout >/dev/null 2>&1 && probe=(timeout 5 "${probe[@]}")
+        output=$("${probe[@]}" 2>/dev/null) || return 0
+        while read -r name _; do
+            [[ -n $name && " $ids " == *" $name "* ]] && matched+=" $name"
+        done <<< "$output"
+        ids=${matched# }
+        [[ -n $ids ]] || return 0
     fi
     if has_grok; then
-        grok_has_mcp "$id" || return 1
         found=true
+        cfg="$HOME/.grok/config.toml"
+        [[ -f $cfg && -r $cfg ]] || return 0
+        matched=''
+        while read -r name || [[ -n $name ]]; do
+            if [[ $name =~ ^\[mcp_servers\.([a-zA-Z0-9_-]+)\]$ ]]; then
+                id=${BASH_REMATCH[1]}
+                [[ " $ids " == *" $id "* ]] && matched+=" $id"
+            fi
+        done < "$cfg"
+        ids=${matched# }
+        [[ -n $ids ]] || return 0
     fi
-    if has_mimo; then
-        mimo_has_mcp "$id" || return 1
-        found=true
+
+    # Claude 只检查用户级配置，避免混入当前项目的局部服务。
+    has_claude && configs+=(claude "$HOME/.claude.json")
+    has_gemini && configs+=(gemini "$HOME/.gemini/settings.json")
+    if has_opencode; then
+        cfg="$HOME/.config/opencode/opencode.json"
+        [[ ! -f $cfg && -f ${cfg}c ]] && cfg+=c
+        configs+=(opencode "$cfg")
     fi
-    if has_zed; then
-        zed_has_mcp "$id" || return 1
-        found=true
+    has_mimo && configs+=(mimo "${MIMO_CONFIG:-$HOME/.config/mimocode/mimocode.jsonc}")
+    has_zed && configs+=(zed "$HOME/.config/zed/settings.json")
+    has_code && configs+=(vscode "$HOME/.config/Code/User/mcp.json")
+    if [[ ${#configs[@]} -gt 0 ]]; then
+        mcp_config list "$ids" "${configs[@]}"
+    elif $found; then
+        printf '%s\n' "$ids"
     fi
-    if has_code; then
-        vscode_has_mcp "$id" || return 1
-        found=true
-    fi
-    $found
-}
-
-gemini_has_mcp() {
-    has_gemini || return 1
-    python3 - "$HOME/.gemini/settings.json" "$1" << 'PY'
-import json, sys
-path, name = sys.argv[1], sys.argv[2]
-try:
-    data = json.load(open(path, encoding="utf-8"))
-except Exception:
-    sys.exit(1)
-servers = data.get("mcpServers") or {}
-sys.exit(0 if isinstance(servers, dict) and name in servers else 1)
-PY
-}
-
-grok_has_mcp() {
-    has_grok || return 1
-    local cfg="$HOME/.grok/config.toml"
-    [ -f "$cfg" ] || return 1
-    grep -qE "^\\[mcp_servers\\.${1}\\][[:space:]]*$" "$cfg"
-}
-
-opencode_has_mcp() {
-    has_opencode || return 1
-    local cfg="$HOME/.config/opencode/opencode.json"
-    if [ -f "$HOME/.config/opencode/opencode.jsonc" ] && [ ! -f "$cfg" ]; then
-        cfg="$HOME/.config/opencode/opencode.jsonc"
-    fi
-    python3 - "$cfg" "$1" << 'PY'
-import json, sys
-path, name = sys.argv[1], sys.argv[2]
-try:
-    data = json.load(open(path, encoding="utf-8"))
-except Exception:
-    sys.exit(1)
-servers = data.get("mcp") or {}
-sys.exit(0 if isinstance(servers, dict) and name in servers else 1)
-PY
-}
-
-zed_has_mcp() {
-    has_zed || return 1
-    python3 - "$HOME/.config/zed/settings.json" "$1" << 'PY'
-import json, sys
-path, name = sys.argv[1], sys.argv[2]
-try:
-    data = json.load(open(path, encoding="utf-8"))
-except Exception:
-    sys.exit(1)
-servers = data.get("context_servers") or {}
-sys.exit(0 if isinstance(servers, dict) and name in servers else 1)
-PY
-}
-
-vscode_has_mcp() {
-    has_code || return 1
-    python3 - "$HOME/.config/Code/User/mcp.json" "$1" << 'PY'
-import json, sys
-path, name = sys.argv[1], sys.argv[2]
-try:
-    data = json.load(open(path, encoding="utf-8"))
-except Exception:
-    sys.exit(1)
-servers = data.get("servers") or {}
-sys.exit(0 if isinstance(servers, dict) and name in servers else 1)
-PY
 }
 
 tui_component_name() {
@@ -429,7 +361,6 @@ tui_select() {
 # ---------------------------------------------------------------------------
 # 确保 AI CLI 在 PATH 中 (nvm 环境 + 官方 MiMo 路径 + ~/.local/bin)
 export PATH="$HOME/.grok/bin:$HOME/.mimocode/bin:$HOME/.local/bin:$PATH"
-load_nvm
 
 usage() {
     awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
@@ -456,15 +387,20 @@ usage() {
 }
 
 list_mcps() {
+    # shellcheck source=lib_node.sh
+    . "$SCRIPT_DIR/lib_node.sh"
+    load_node
+    local id status configured
+    configured=$(configured_mcps) || return 1
     printf '可用 MCP 服务器:\n'
-    local id status
     for id in "${MCP_IDS_AVAILABLE[@]}"; do
-        if tui_component_installed "$id"; then
+        if [[ " $configured " == *" $id "* ]]; then
             status="已配置"
         else
             status="未配置"
         fi
-        printf '  %-22s %-4s %s\n' "$id" "$status" "$(tui_component_name "$id")"
+        printf '  %-22s %-4s ' "$id" "$status"
+        tui_component_name "$id"
     done
     exit 0
 }
@@ -519,6 +455,7 @@ if $TUI_MODE; then
 fi
 
 [ "${#TARGETS[@]}" -gt 0 ] || die "没有要安装的 MCP 服务器"
+load_nvm
 
 if [ -n "$PROXY_URL" ]; then
     export https_proxy="$PROXY_URL" http_proxy="$PROXY_URL"

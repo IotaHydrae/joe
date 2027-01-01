@@ -149,9 +149,9 @@ Linux QQ 会从官网读取安装包地址，并在下载前调用官方签名�
 ./install.sh mcp memory git            # 仍然工作
 ```
 
-`./install.sh mcp` 的 TUI 按「文件与仓库 / 记忆与文档 / 代码智能（三选一）」分组，
-显示每个服务是否已在已安装的 AI CLI 里配置，并在状态栏提示 Node/npx 依赖；
-缺 npx 时安装前会直接告诉你先运行 `./install.sh tools install node`。
+`./install.sh mcp` 的 TUI 按「文件与仓库 / 记忆与文档 / 代码智能（三选一）」分组。缺少 npx 时，先运行 `./install.sh tools install node`。
+
+`mcp list` 和菜单每次打开时批量读取配置。只有检测到受支持的客户端，并且所有这些客户端都配置了某项服务，该服务才显示为「已配置」。实际连接测试可用 `./install.sh doctor --mcp` 检查 Claude Code。
 
 **使用提示**：首次使用代码智能 MCP 时，在项目里说"索引这个项目"。
 

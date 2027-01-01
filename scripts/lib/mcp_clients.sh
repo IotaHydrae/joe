@@ -3,29 +3,10 @@
 # joe lib/mcp_clients — 各 AI 代理的 MCP 配置写入
 # =============================================================================
 # 由 install_mcp_servers.sh 在定义好 log/agents 辅助后 source。
-# 提供: claude_user_has_mcp, sync_stdio_client (按 backend 写 JSON/TOML/JSONC),
-# mcp_add_<agent>_stdio, mimo_config, mcp_add_all。
+# 提供: sync_stdio_client (按 backend 写 JSON/TOML/JSONC),
+# mcp_add_<agent>_stdio, mcp_config, mcp_add_all。
 # 仅定义函数, 调用时才使用 info/warn/die/_has_bin 与 HOME。
 # =============================================================================
-
-# ---------------------------------------------------------------------------
-# 配置目标: Claude Code (user 全局作用域)
-# ---------------------------------------------------------------------------
-# 只看 user 作用域 (~/.claude.json 顶层 mcpServers), 不依赖 `claude mcp list`
-# ——后者会混入 project/local 作用域, 导致误判"已配置"而漏加全局配置
-claude_user_has_mcp() {
-    local name="$1"
-    [ -f "$HOME/.claude.json" ] || return 1
-    command -v python3 >/dev/null 2>&1 || die "需要 python3 来读取 Claude Code 配置"
-    python3 - "$HOME/.claude.json" "$name" << 'PYEOF'
-import json, sys
-try:
-    d = json.load(open(sys.argv[1], encoding="utf-8"))
-except Exception:
-    sys.exit(1)
-sys.exit(0 if sys.argv[2] in (d.get("mcpServers") or {}) else 1)
-PYEOF
-}
 
 # 写入或更新一个 stdio MCP。stdout 只打印 same|added|updated。
 # 配置无法安全解析时退出 2 (调用方跳过, 不覆盖用户文件)。
@@ -333,11 +314,10 @@ mcp_add_vscode_stdio() {
 }
 
 # ---------------------------------------------------------------------------
-# 配置目标: MiMo Code (编辑 ~/.config/mimocode/mimocode.jsonc)
+# list 批量读取 JSON/JSONC，inspect 供体检读取命令，写入仅用于 MiMo Code。
 # ---------------------------------------------------------------------------
-# 状态检测与写入使用同一 JSONC 解析器, 只检查 mcp 对象。
-mimo_config() {
-    command -v python3 >/dev/null 2>&1 || die "需要 python3 来处理 MiMo Code 配置"
+mcp_config() {
+    command -v python3 >/dev/null 2>&1 || die "需要 python3 来处理 MCP 配置"
     python3 - "$@" << 'PYEOF'
 import json, os, re, shutil, stat, sys, tempfile, time
 
@@ -401,27 +381,87 @@ def strip_jsonc(text):
     return ''.join(out)
 
 
-mode, cfg, name = sys.argv[1:4]
+def read_config(path, bucket):
+    with open(path, encoding="utf-8-sig") as f:
+        raw = f.read()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        data = json.loads(strip_jsonc(raw))
+    if not isinstance(data, dict):
+        raise ValueError("配置根节点必须是对象")
+    if bucket in data and not isinstance(data[bucket], dict):
+        raise ValueError(f"{bucket} 配置必须是对象")
+    return data
+
+
+def read_servers(kind, path):
+    bucket = {
+        "claude": "mcpServers", "gemini": "mcpServers",
+        "zed": "context_servers", "vscode": "servers",
+        "mimo": "mcp", "opencode": "mcp",
+    }[kind]
+    return read_config(path, bucket).get(bucket, {})
+
+
+def command_of(entry):
+    if not isinstance(entry, dict):
+        return ""
+    raw = entry.get("command")
+    if isinstance(raw, str):
+        return raw
+    if isinstance(raw, list) and raw:
+        return str(raw[0])
+    if isinstance(raw, dict):
+        return str(raw.get("path") or raw.get("command") or "")
+    return ""
+
+
+if sys.argv[1] == "inspect":
+    kind, path = sys.argv[2:4]
+    try:
+        if kind == "toml":
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            pattern = re.compile(r"(?m)^\[mcp_servers\.([^\]]+)\][ \t]*$(.*?)(?=^\[|\Z)", re.S)
+            for match in pattern.finditer(text):
+                cmd = ""
+                for line in match.group(2).splitlines():
+                    if line.strip().startswith("command") and "=" in line:
+                        cmd = line.split("=", 1)[1].strip().strip('"').strip("'")
+                        break
+                print(match.group(1).strip(), cmd, sep="\t")
+        else:
+            for name, entry in read_servers(kind, path).items():
+                if name:
+                    print(name, command_of(entry), sep="\t")
+    except (OSError, ValueError):
+        sys.exit(2)
+    sys.exit(0)
+
+if sys.argv[1] == "list":
+    ids = set(sys.argv[2].split())
+    for kind, path in zip(sys.argv[3::2], sys.argv[4::2]):
+        try:
+            ids.intersection_update(read_servers(kind, path))
+        except (OSError, ValueError):
+            sys.exit(0)
+        if not ids:
+            sys.exit(0)
+    print(" ".join(sorted(ids)))
+    sys.exit(0)
+
+if sys.argv[1] != "add-mimo":
+    sys.exit(2)
+
+cfg, name = sys.argv[2:4]
 try:
     if os.path.exists(cfg):
-        with open(cfg, encoding="utf-8-sig") as f:
-            raw = f.read()
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError:
-            data = json.loads(strip_jsonc(raw))
-        if not isinstance(data, dict):
-            raise ValueError("配置根节点必须是对象")
-        if "mcp" in data and not isinstance(data["mcp"], dict):
-            raise ValueError("mcp 配置必须是对象")
+        data = read_config(cfg, "mcp")
     else:
-        if mode == "has":
-            sys.exit(1)
         data = {"$schema": "https://mimo.xiaomi.com/mimocode/config.json"}
 
     mcp = data.get("mcp", {})
-    if mode == "has":
-        sys.exit(0 if name in mcp else 1)
     desired = sys.argv[4:]
     if name in mcp and isinstance(mcp.get(name), dict):
         current = mcp[name].get("command")
@@ -482,7 +522,7 @@ mcp_add_mimo_stdio() {
     local name="$1"; shift
     has_mimo || { warn "未安装 mimo, 跳过 MiMo Code 配置"; return 0; }
     local cfg="${MIMO_CONFIG:-$HOME/.config/mimocode/mimocode.jsonc}" result
-    if result=$(mimo_config add "$cfg" "$name" "$@"); then
+    if result=$(mcp_config add-mimo "$cfg" "$name" "$@"); then
         case "$result" in
             added) ok "MiMo Code: ${name} MCP 已添加 (${cfg})" ;;
             updated) ok "MiMo Code: ${name} 命令已更新 (${cfg})" ;;

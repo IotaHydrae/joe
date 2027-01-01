@@ -1103,6 +1103,62 @@ d=json.load(open(sys.argv[1])); assert d["mcpServers"]["filesystem"]["command"]=
     rm -rf "$box"
 }
 
+test_mcp_list() {
+    test_info "测试 MCP 列表的批量状态检查"
+    local home bin cmd out
+    make_tmp -d; home=$TMP_PATH
+    bin="$home/bin"
+    mkdir -p "$bin" "$home/.config/Code/User" "$home/.grok" "$home/.nvm"
+    for cmd in bash timeout dirname readlink; do
+        ln -s "$(command -v "$cmd")" "$bin/$cmd"
+    done
+    local -a run=(env -i HOME="$home" PATH="$bin" LC_ALL=C.UTF-8 MIMO_CONFIG="$home/mimo test.jsonc" timeout 10 bash install.sh mcp list)
+    if out=$("${run[@]}") && [[ $out == *未配置* && $out != *已配置* ]]; then
+        test_pass "无客户端时不误报 MCP 已配置"
+    else
+        test_fail "无客户端的 MCP 列表异常: $out"
+    fi
+
+    printf 'printf loaded >> "$HOME/nvm-log"\n' > "$home/.nvm/nvm.sh"
+    printf '#!/usr/bin/env bash\nprintf x >> "$HOME/python-log"\nexec "%s" "$@"\n' "$(command -v python3)" > "$bin/python3"
+    printf '%s\n' '#!/usr/bin/env bash' '[[ $* == "mcp list" ]] || exit 2' \
+        'printf x >> "$HOME/codex-log"' 'printf "Name Command\\n  git uvx\\nmemory npx\\ncontext7-other npx\\n"' \
+        '[[ ! -f $HOME/fail ]]' > "$bin/codex"
+    chmod +x "$bin/python3" "$bin/codex"
+    if out=$("${run[@]}") && [[ $(<"$home/codex-log") == x && ! -e $home/nvm-log ]] \
+        && [[ $(awk '$2 == "已配置" {print $1}' <<< "$out") == $'git\nmemory' ]]; then
+        test_pass "Codex 只查一次，按首列精确匹配且无需加载 nvm"
+    else
+        test_fail "Codex 调用次数或匹配错误: $out"
+    fi
+
+    for cmd in code mimo grok; do
+        ln -s codex "$bin/$cmd"
+    done
+    printf '%s\n' '{"servers":{"git":{},"memory":{}}}' > "$home/.config/Code/User/mcp.json"
+    printf '%s\n' '[mcp_servers.git]' '[mcp_servers.memory]' > "$home/.grok/config.toml"
+    printf '%s\n' '{ // test' '"mcp":{"git":{"url":"https://test//git"},},}' > "$home/mimo test.jsonc"
+    if out=$("${run[@]}") && [[ $(<"$home/python-log") == x && $(<"$home/codex-log") == xx ]] \
+        && [[ $(awk '$2 == "已配置" {print $1}' <<< "$out") == git ]]; then
+        test_pass "MCP 取多个客户端的交集，JSON 和 JSONC 共用一次解析进程"
+    else
+        test_fail "MCP 批量配置检查错误: $out"
+    fi
+    printf '{broken' > "$home/.config/Code/User/mcp.json"
+    if out=$("${run[@]}") && [[ $out == *未配置* && $out != *已配置* ]]; then
+        test_pass "配置损坏不误报已配置且不复用过期状态"
+    else
+        test_fail "MCP 配置损坏时状态异常: $out"
+    fi
+    printf '%s\n' '{"servers":{"git":{}}}' > "$home/.config/Code/User/mcp.json"
+    : > "$home/fail"
+    if out=$("${run[@]}") && [[ $out == *未配置* && $out != *已配置* ]]; then
+        test_pass "Codex 命令失败时丢弃不完整的结果"
+    else
+        test_fail "误用失败的 Codex 输出: $out"
+    fi
+}
+
 test_mcp_config_write() {
     test_info "测试 MCP 配置写入"
 
@@ -1546,6 +1602,7 @@ test_update_only
 test_update_log
 test_doctor
 test_config_sync
+test_mcp_list
 test_mcp_config_write
 test_game_component_helpers
 test_daily_app_packages
