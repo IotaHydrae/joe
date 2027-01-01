@@ -142,7 +142,7 @@ def main():
         fakebin = os.path.join(tmpdir, "bin")
         os.makedirs(fakebin)
         # 白名单 PATH 保证宿主机已装的 AI CLI 不会影响安装列表或读取真实配置。
-        for command in ("bash", "dirname", "readlink", "id", "cat", "stty"):
+        for command in ("bash", "dirname", "readlink", "id", "cat", "stty", "sort"):
             binary = shutil.which(command)
             require(binary is not None, "测试缺少命令: " + command)
             os.symlink(binary, os.path.join(fakebin, command))
@@ -218,6 +218,18 @@ def main():
             session.choose("b", MAIN_PROMPT)
             session.choose("1", SHELL_PROMPT)
             session.choose("q", MAIN_PROMPT)
+            project_prompt = "目标项目目录 (. 表示当前目录, 回车取消): "
+            session.choose("6", project_prompt)
+            session.choose("", MAIN_PROMPT)
+            for path in ("~", "/"):
+                session.choose("6", project_prompt)
+                out = session.choose(path, MAIN_PROMPT)
+                require("请选择具体项目目录" in out, "技能菜单未拦截目录 " + path)
+            session.choose("6", project_prompt)
+            project = os.path.join(home, "new project")
+            session.choose(project, "选择技能组 [1-2/b/q]: ")
+            session.choose("q", MAIN_PROMPT)
+            require(not os.path.exists(project), "浏览技能菜单写入了项目")
             for entry, title, prompt in (
                 ("2", "日常软件安装", APPS_PROMPT),
                 ("3", "开发工具安装", TOOLS_PROMPT),
@@ -230,7 +242,7 @@ def main():
                 require("全部安装" in out and "b) 返回主菜单" in out, title + "操作不完整")
                 if entry == "3":
                     require("pyenv + Python (已安装)" in out, "开发工具未显示已安装状态")
-                if entry == "6":
+                if entry == "7":
                     require("Fixedsys Excelsior" in out and "JetBrains Mono" in out, "字体菜单缺少字体")
                 session.choose("", prompt)
                 for invalid in ("0", "999", "zz"):

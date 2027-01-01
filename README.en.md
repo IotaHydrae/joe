@@ -170,7 +170,9 @@ Add professional skill templates for AI assistants:
 - **low-level-dev-skills**: 142 low-level development skills across 25 categories
 
 ```bash
-./install.sh skills --project /path/to/proj                # Skill group → category → checklist (into that project)
+./install.sh skills                                       # Enter a project path or press Enter to cancel
+./install.sh skills --project . install gdb                # Use the current directory as the project
+./install.sh skills --project "/path/my project"           # Skill group → category → checklist
 ./install.sh skills --project /path/to/proj list           # List skills and installation status for that project
 ./install.sh skills categories                             # List categories and skill counts (no project needed)
 ./install.sh skills --project /path/to/proj install gdb    # Install GDB skill into that project
@@ -180,7 +182,11 @@ Add professional skill templates for AI assistants:
 
 The skills menu separates existing/local skills (8) from low-level-dev-skills (142 skills in 25 categories). Choose a category, then select individual skills; nothing is preselected. Enter a number to open a submenu; `b`/`q` goes back one level. Installing or leaving a checklist returns to the current menu so you can choose another category. With `--category`, the installer opens a filtered checklist directly and exits afterward. Non-interactive installation requires skill names or an explicit `--all`.
 
-Skills are installed **per project**: you must pass `--project <dir>` to choose the target (only `categories` and `--help` may omit it). The real copy lives at `<project>/.agents/skills/`, which Gemini, OpenCode, and MiMo discover automatically; Claude Code, Codex, Grok Build, and Copilot get project-level skill directories symlinked to it. Nothing is written to global `~/.agents/skills`, so agents no longer scan every skill in every session and waste tokens. `status` and `doctor` check a project's skills with `--project <dir>` (default: current directory).
+Skills are installed **per project**. The main menu and `./install.sh skills` prompt for the project directory. Enter `.` for the current directory. Pass `--project <dir>` to list, install or update skills on the command line. `categories` and `--help` work without a project.
+
+Gemini, OpenCode and MiMo discover the copy in `<project>/.agents/skills/` automatically. Claude Code, Codex, Grok Build and Copilot use relative symlinks to the same copy. The links keep working when you move the whole project. Reinstalling converts old absolute links. If a file or directory already occupies a link location, the installer keeps it and reports the conflict.
+
+`status` and `doctor` default to the current directory and accept `--project <dir>`. `status` counts skills whose contents match the repository and whose links are intact. `doctor` checks copies and links for the project's selected skills, so unused skills do not count as missing. It also validates the repository's skill definitions separately.
 
 ## Common Commands
 
@@ -214,6 +220,8 @@ Changed rules are backed up, keeping the latest five backups, and the font cache
 The repair also updates `~/.local/bin/joe-ghostty`: each window starts a separate process so it loads the currently installed input-method module; on X11 with `wmctrl`, it activates only newly created Ghostty windows, using `xprop` to confirm focus and briefly retry rejected requests; Wayland keeps native focus behavior. Existing Cinnamon custom shortcuts that directly execute `ghostty` are backed up and migrated to this launcher, and Cinnamon's cached shortcut commands are refreshed immediately. Other custom commands and global focus settings are preserved.
 
 ## Maintenance Commands
+
+`quick-start` and `install-all` use the directory where you run the command for skill installation and health checks. Starting in your home directory or `/` skips skill installation. To deploy only development tools, run `./install.sh quick-start --only devtools`.
 
 ```bash
 # Install everything (recommended for new machines, asks for confirmation)
@@ -321,6 +329,7 @@ list / install / update  # New action syntax, equivalent to the options above
 
 | Option | Purpose |
 |---|---|
+| `--project <dir>` | Choose the target project using `.`, a relative path or a quoted path with spaces |
 | `--tui` | Open group/category submenus; with `--category`, open a filtered checklist directly |
 | `--list` | List skills and installation status |
 | `--categories` | List categories and skill counts |

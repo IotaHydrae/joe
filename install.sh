@@ -58,7 +58,8 @@ usage() {
       update [服务...]   重跑安装器刷新配置
 
   skills             代理技能管理
-      <无参数>           进入技能组 / 分类选择
+      <无参数>           输入项目目录后选择技能，直接回车取消
+      --project <目录>   指定目标项目 (列出/安装/更新必填，. 表示当前目录)
       list               列出技能及安装状态
       categories         列出分类及技能数量
       install <技能...>  安装指定技能 (可配 --category / --all)
@@ -82,6 +83,7 @@ usage() {
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
   quick-start        一键部署 shell/工具/MCP/技能/体检
+      从启动目录安装项目技能并体检。在主目录或 / 启动时跳过技能安装。
       --yes                非交互全部安装 (适合脚本/CI)
       --only|--skip <阶段>  选择阶段: shell,devtools,mcp,skills,doctor
 
@@ -103,6 +105,7 @@ usage() {
   ./install.sh tools install claude codex   # 安装多个工具
   ./install.sh tools install --ai       # 安装 AI 工具组
   ./install.sh mcp install memory git   # 安装 MCP 服务
+  ./install.sh skills --project . install gdb   # 在当前项目安装 GDB 技能
   ./install.sh doctor                   # 环境检查
   ./install.sh status                   # 查看状态
 

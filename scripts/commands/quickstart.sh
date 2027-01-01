@@ -14,6 +14,7 @@
 # 阶段: shell | devtools | mcp | skills | doctor   (默认全部)
 #   shell    直接执行 install_shell.sh (无勾选项, --yes 时也不加 --all)
 #   其余三个阶段 --yes 时传 --all; doctor 只报告, 失败不计入阶段失败
+#   skills 和 doctor 以调用时的目录为项目。在主目录或 / 启动时跳过技能安装。
 #
 # 环境变量:
 #   JOE_DIR    克隆/使用目录 (默认 ~/.joe, 与一行安装的引导目录一致)
@@ -36,6 +37,7 @@ fi
 
 # ---- 参数 ----
 ASSUME_YES=false
+PROJECT_DIR="$PWD"
 ONLY=""
 SKIP=""
 JOE_DIR="${JOE_DIR:-$HOME/.joe}"
@@ -43,6 +45,13 @@ JOE_REPO="${JOE_REPO:-git@github.com:IotaHydrae/joe.git}"
 JOE_REPO_HTTPS="https://github.com/IotaHydrae/joe.git"
 
 while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --only|--skip|--dir|--repo)
+            if [[ -z ${2:-} || $2 == -* ]]; then
+                printf '错误: %s 需要参数\n' "$1" >&2
+                exit 2
+            fi ;;
+    esac
     case "$1" in
         --yes|-y)   ASSUME_YES=true; shift ;;
         --only)     ONLY="${2:-}"; shift 2 ;;
@@ -94,6 +103,11 @@ want() {
 }
 
 printf '%s\n' "$(c_b 'joe quick-start — 开发环境一键部署')"
+
+if want skills && [[ $PROJECT_DIR -ef $HOME || $PROJECT_DIR -ef / ]]; then
+    warn "当前目录是主目录或根目录，跳过项目技能。请在项目内运行 quick-start 或使用 skills --project <目录>。"
+    SKIP="${SKIP:+$SKIP,}skills"
+fi
 
 # ---------------------------------------------------------------------------
 # 1. 前置依赖 (git / curl)
@@ -196,25 +210,27 @@ done
 
 CURRENT_STAGE=0
 
-# run_stage <阶段键> <显示名> <脚本> [非交互参数]
-# 只有 devtools/mcp/skills 有 --all; install_shell.sh 没有该项, 传空即可。
+# run_stage <阶段键> <显示名> <脚本> [脚本参数...]
 run_stage() {
-    local stage="$1" label="$2" script="$3" yes_args="${4:-}"
+    local stage="$1" label="$2" script="$3"
+    shift 3
     want "$stage" || return 0
+    CURRENT_STAGE=$((CURRENT_STAGE + 1))
+    step "[$CURRENT_STAGE/$TOTAL_STAGES] $label"
     if [ ! -f "$script" ]; then
         printf '  %s %s: 脚本不存在 %s\n' "$(c_y '!')" "$label" "$script"
+        FAILED_STAGES+=("$label")
         return 0
     fi
 
-    CURRENT_STAGE=$((CURRENT_STAGE + 1))
-    step "[$CURRENT_STAGE/$TOTAL_STAGES] $label"
-
     local rc=0
     if $ASSUME_YES; then
-        # --yes 是调用者显式选择全部安装, 不依赖安装器的默认行为。
-        bash "$script" $yes_args < /dev/null || rc=$?
+        case "$stage" in
+            devtools|mcp|skills) set -- --all "$@" ;;
+        esac
+        bash "$script" "$@" < /dev/null || rc=$?
     else
-        bash "$script" || rc=$?
+        bash "$script" "$@" || rc=$?
     fi
 
     if [ "$rc" -eq 0 ]; then
@@ -226,9 +242,9 @@ run_stage() {
 }
 
 run_stage shell     "终端美化 (zsh/OMZ)" ./scripts/install_shell.sh
-run_stage devtools  "开发工具"           ./scripts/install_devtools.sh --all
-run_stage mcp       "MCP 服务器"         ./scripts/install_mcp_servers.sh --all
-run_stage skills    "代理技能"           ./scripts/install_skills.sh --all --project "$PWD"
+run_stage devtools  "开发工具"           ./scripts/install_devtools.sh
+run_stage mcp       "MCP 服务器"         ./scripts/install_mcp_servers.sh
+run_stage skills    "代理技能"           ./scripts/install_skills.sh --project "$PROJECT_DIR"
 
 # ---------------------------------------------------------------------------
 # 4. 体检
@@ -237,7 +253,7 @@ if want doctor; then
     CURRENT_STAGE=$((CURRENT_STAGE + 1))
     step "[$CURRENT_STAGE/$TOTAL_STAGES] 环境体检"
     if [ -f ./scripts/doctor.sh ]; then
-        bash ./scripts/doctor.sh || true
+        bash ./scripts/doctor.sh --project "$PROJECT_DIR" || true
     else
         printf '  %s scripts/doctor.sh 不存在\n' "$(c_y '!')"
     fi

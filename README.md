@@ -166,7 +166,9 @@ Linux QQ 会从官网读取安装包地址，并在下载前调用官方签名�
 - **low-level-dev-skills**：142 个底层开发技能，按 25 个分类选择
 
 ```bash
-./install.sh skills --project /path/to/proj                # 技能组 → 分类 → 按需勾选 (装到该项目)
+./install.sh skills                                       # 输入项目目录，直接回车取消
+./install.sh skills --project . install gdb                # 当前目录作为项目
+./install.sh skills --project "/path/my project"           # 技能组 → 分类 → 按需勾选
 ./install.sh skills --project /path/to/proj list           # 列出该项目技能及安装状态
 ./install.sh skills categories                             # 列出分类及技能数量 (无需项目)
 ./install.sh skills --project /path/to/proj install gdb    # 只装 GDB 技能到该项目
@@ -176,7 +178,11 @@ Linux QQ 会从官网读取安装包地址，并在下载前调用官方签名�
 
 技能菜单分为「原有/本地技能（8 个）」和「low-level-dev-skills（142 个、25 个分类）」。后者先选分类，再勾选该分类的技能；默认不勾选任何项。编号进入，`b`/`q` 返回上一级；安装完成或退出勾选列表后返回当前菜单，可继续选择其他分类。指定 `--category` 则直接打开过滤后的列表，完成后退出安装器。非交互安装须指定技能名或显式使用 `--all`。
 
-技能是**项目级**安装：必须用 `--project <目录>` 指定目标项目（仅 `categories` 与 `--help` 可省略）。实体副本放在 `<project>/.agents/skills/`，Gemini、OpenCode、MiMo 会从该目录自动发现；Claude Code、Codex、Grok Build、Copilot 的项目级 skills 目录用符号链接指向它。不再写入全局 `~/.agents/skills`，避免所有代理在每轮对话都扫描全部技能、浪费 token。`status` 与 `doctor` 用 `--project <目录>` 检查指定项目的技能（缺省当前目录）。
+技能按**项目**安装。主菜单和 `./install.sh skills` 会询问项目目录，输入 `.` 选择当前目录。命令行列出、安装和更新技能时须传 `--project <目录>`。`categories` 和 `--help` 无需指定项目。
+
+Gemini、OpenCode 和 MiMo 自动发现 `<project>/.agents/skills/` 中的实体副本。Claude Code、Codex、Grok Build 和 Copilot 通过项目内的相对符号链接访问同一副本，移动整个项目后链接仍然有效。重装会转换旧版绝对链接。如果链接位置已有同名普通文件或目录，安装器会保留它并提示冲突。
+
+`status` 和 `doctor` 默认检查当前目录，也接受 `--project <目录>`。`status` 统计与仓库内容一致且链接完整的技能。`doctor` 检查项目已选技能的副本和链接，未选择的技能不算缺失。它还会单独校验仓库中的技能定义。
 
 ## 常用命令
 
@@ -211,6 +217,8 @@ Linux QQ 会从官网读取安装包地址，并在下载前调用官方签名�
 修复还会更新 `~/.local/bin/joe-ghostty` 启动器：每次创建独立进程，使新窗口加载当前安装的输入法模块；X11 有 `wmctrl` 时只激活本次新增的 Ghostty 窗口，配合 `xprop` 确认焦点并在请求未被接受时短暂重试；Wayland 使用原生焦点行为。已有 Cinnamon 自定义快捷键若直接执行 `ghostty`，会备份后迁移到这个启动器，并刷新 Cinnamon 内存中的快捷键命令，立即生效；其他自定义命令保留，不修改全局焦点策略。
 
 ## 维护命令
+
+`quick-start` 和 `install-all` 将运行命令时所在的目录用于技能安装和体检。在主目录或 `/` 下启动时，脚本跳过技能安装。只想部署工具时，可用 `./install.sh quick-start --only devtools`。
 
 ```bash
 # 一键全装（新机器推荐, 会先确认）
@@ -320,6 +328,7 @@ list / install / update  # 新版动作写法, 与上面的旧选项等价
 
 | 参数 | 用途 |
 |---|---|
+| `--project <目录>` | 指定目标项目，支持 `.`、相对路径和带空格的路径 |
 | `--tui` | 技能组 / 分类子菜单；带 `--category` 时直接进入过滤后的勾选列表 |
 | `--list` | 列出技能及安装状态 |
 | `--categories` | 列出分类及技能数量 |

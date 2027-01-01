@@ -5,6 +5,7 @@
 # 把 ./skills/<name>/SKILL.md 安装到各 AI 代理的 skills 目录。
 #
 # 用法:
+#   ./install.sh skills                                # 交互输入项目目录, 回车取消
 #   ./install.sh skills --project <dir>                # 技能组 → 分类 → 勾选 (安装到指定项目)
 #   ./install.sh skills --project <dir> --tui          # 同上; 带 --category 时直接进入分类勾选
 #   ./install.sh skills --project <dir> --all          # 显式安装全部技能到该项目
@@ -24,7 +25,7 @@
 # TUI 按键: ↑/↓ 移动, PgUp/PgDn 翻页, Home/End 首尾, 空格 勾选,
 #           a 全选, n 全不选, i 仅未装, 回车 开始, q 退出
 #
-# 安装位置 (项目级, 必须显式指定 --project):
+# 安装位置 (项目级, 交互输入或指定 --project):
 #   <project>/.agents/skills/<name>/   唯一的实体副本
 #   (Gemini / OpenCode / MiMo 会从项目 .agents/skills/ 自动发现, 无需符号链接)
 #   其余已安装代理的项目级 skills 目录放指向该副本的符号链接:
@@ -38,7 +39,7 @@
 #   - --category 可与 --list/--tui/--all/技能名组合; 未分类的技能属于 local
 #   - 相关技能与系统工具不自动安装; 仅复制显式选择的技能目录
 #   - 幂等: 内容有变则更新, 无变化跳过
-#   - 安装/更新/列出均需 --project; 仅 --categories 与 --help 可省略
+#   - 命令行安装/更新/列出均需 --project, 支持 . 和带空格的目录
 # =============================================================================
 
 set -euo pipefail
@@ -69,6 +70,8 @@ fi
 . "$SCRIPT_DIR/lib/log.sh"
 # shellcheck source=lib/agents.sh
 . "$SCRIPT_DIR/lib/agents.sh"
+# shellcheck source=lib/skills.sh
+. "$SCRIPT_DIR/lib/skills.sh"
 
 # 分类只用于筛选, 技能清单仍从 SKILL.md 自动发现。
 if [ -f "$SKILLS_SRC/categories.tsv" ]; then
@@ -77,22 +80,6 @@ if [ -f "$SKILLS_SRC/categories.tsv" ]; then
         SKILL_CATEGORIES["$skill"]="$category"
     done < "$SKILLS_SRC/categories.tsv"
 fi
-
-# ---------------------------------------------------------------------------
-# 目标目录 (按已安装的代理)
-# ---------------------------------------------------------------------------
-# 项目级目标目录: 实体副本固定放 <project>/.agents/skills (Gemini/OpenCode/MiMo 自动发现),
-# 其余代理的项目级 skills 目录 (Claude Code/Codex/Grok/Copilot) 用符号链接指向它。
-skill_targets() {
-    echo "$PROJECT_DIR/.agents/skills"                 # 通用实体副本, 总是装
-    _has_bin claude && echo "$PROJECT_DIR/.claude/skills"
-    _has_bin codex  && echo "$PROJECT_DIR/.codex/skills"
-    _has_bin grok   && echo "$PROJECT_DIR/.grok/skills"
-    if _has_bin copilot || [ -d "$HOME/.copilot" ]; then
-        echo "$PROJECT_DIR/.copilot/skills"
-    fi
-    return 0
-}
 
 # ---------------------------------------------------------------------------
 # 技能发现与元数据
@@ -136,69 +123,36 @@ list_categories() {
     exit 0
 }
 
-# 取 frontmatter 字段 (仅首个 --- 块)
-skill_field() {
-    local name="$1" field="$2" f="$SKILLS_SRC/$1/SKILL.md"
-    [ -f "$f" ] || return 1
-    awk -v want="$field" '
-        NR == 1 && $0 ~ /^---[[:space:]]*$/ { inblk = 1; next }
-        inblk && $0 ~ /^---[[:space:]]*$/ { exit }
-        inblk {
-            line = $0
-            sub(/^[[:space:]]+/, "", line)
-            if (index(line, want ":") == 1) {
-                sub("^" want ":[[:space:]]*", "", line)
-                gsub(/^["\x27]|["\x27]$/, "", line)
-                print line
-                exit
-            }
-        }
-    ' "$f"
-}
-
-canonical_skill_dir() {
-    printf '%s\n' "$PROJECT_DIR/.agents/skills/$1"
-}
-
 # 实体副本与源一致, 且其他目标都是指向该副本的符号链接
 skill_installed() {
-    local name="$1" srcdir="$SKILLS_SRC/$1" dir canon
-    canon="$(canonical_skill_dir "$name")"
-    [ -f "$srcdir/SKILL.md" ] || return 1
-    [ -f "$canon/SKILL.md" ] && diff -rq "$srcdir" "$canon" >/dev/null 2>&1 || return 1
-    while IFS= read -r dir; do
-        [ -n "$dir" ] || continue
-        [ "$dir" = "$PROJECT_DIR/.agents/skills" ] && continue
-        [ -L "$dir/$name" ] || return 1
-        [ "$(readlink -f "$dir/$name")" = "$(readlink -f "$canon")" ] || return 1
-    done < <(skill_targets)
-}
-
-# 校验 frontmatter 必填字段
-validate_skill() {
-    local name="$1" f="$SKILLS_SRC/$1/SKILL.md"
-    [ -f "$f" ] || { warn "$name: 缺少 SKILL.md"; return 1; }
-    head -1 "$f" | grep -qE '^---[[:space:]]*$' || { warn "$name: 缺少 YAML frontmatter"; return 1; }
-    [ -n "$(skill_field "$name" name)" ] || { warn "$name: frontmatter 缺少 name"; return 1; }
-    [ -n "$(skill_field "$name" description)" ] || { warn "$name: frontmatter 缺少 description"; return 1; }
-    return 0
+    local dir canon="$SKILL_ROOT/$1"
+    [[ -f $canon/SKILL.md && ! -L $canon ]] || return 1
+    for dir in "${SKILL_LINK_DIRS[@]}"; do
+        [[ -L $dir/$1 && $dir/$1 -ef $canon ]] || return 1
+    done
+    diff -rq "$SKILLS_SRC/$1" "$canon" >/dev/null 2>&1
 }
 
 # ---------------------------------------------------------------------------
 # 安装单个技能
 # ---------------------------------------------------------------------------
 install_skill() {
-    local name="$1" srcdir="$SKILLS_SRC/$1" dir canon dest updated=0
+    local name="$1" srcdir="$SKILLS_SRC/$1" dir canon="$SKILL_ROOT/$1" dest updated=0
 
-    validate_skill "$name" || die "技能 $name 校验失败"
-    local declared
-    declared="$(skill_field "$name" name)"
-    if [ "$declared" != "$name" ]; then
-        warn "$name: frontmatter name($declared) 与目录名不一致 (以 frontmatter 为准)"
+    read_skill_header "$srcdir/SKILL.md" || die "技能 $name 校验失败: $SKILL_ERROR"
+    if [ "$SKILL_NAME" != "$name" ]; then
+        warn "$name: frontmatter name($SKILL_NAME) 与目录名不一致 (以目录名为准)"
     fi
 
-    canon="$(canonical_skill_dir "$name")"
-    if [ -f "$canon/SKILL.md" ] && diff -rq "$srcdir" "$canon" >/dev/null 2>&1; then
+    # 先检查所有代理的链接位置，避免冲突时只更新了部分副本。
+    for dir in "${SKILL_LINK_DIRS[@]}"; do
+        dest="$dir/$name"
+        if [[ ! -L $dest && -e $dest ]]; then
+            die "目标已存在且不是符号链接，已保留原文件: $dest"
+        fi
+    done
+
+    if [[ ! -L $canon && -f $canon/SKILL.md ]] && diff -rq "$srcdir" "$canon" >/dev/null 2>&1; then
         :
     else
         if [ -L "$canon" ]; then
@@ -211,22 +165,16 @@ install_skill() {
         updated=$((updated + 1))
     fi
 
-    while IFS= read -r dir; do
-        [ -n "$dir" ] || continue
-        [ "$dir" = "$PROJECT_DIR/.agents/skills" ] && continue
+    for dir in "${SKILL_LINK_DIRS[@]}"; do
         dest="$dir/$name"
-        if [ -L "$dest" ] && [ "$(readlink -f "$dest")" = "$(readlink -f "$canon")" ]; then
+        # 旧版绝对链接目前可用，但移动项目时会断开，在重装时迁移。
+        if [[ -L $dest && $dest -ef $canon && $(readlink -- "$dest") != /* ]]; then
             continue
         fi
         mkdir -p "$dir"
-        if [ -L "$dest" ]; then
-            rm -f "$dest"
-        elif [ -e "$dest" ]; then
-            rm -rf "$dest"
-        fi
-        ln -s "$canon" "$dest"
+        ln -srfT -- "$canon" "$dest"
         updated=$((updated + 1))
-    done < <(skill_targets)
+    done
 
     if [ "$updated" -gt 0 ]; then
         ok "$name: 已安装/更新 (实体副本 $PROJECT_DIR/.agents/skills, 其余为符号链接)"
@@ -247,10 +195,10 @@ load_tui_module() {
 
 # 技能显示名: "name — 简短描述"
 tui_component_name() {
-    local desc category="${SKILL_CATEGORIES[$1]:-local}"
-    desc="$(skill_field "$1" description)"
-    if [ -n "$desc" ]; then
-        printf '[%s] %s — %s' "$category" "$1" "${desc:0:56}"
+    local category="${SKILL_CATEGORIES[$1]:-local}"
+    read_skill_header "$SKILLS_SRC/$1/SKILL.md" || true
+    if [ -n "$SKILL_DESCRIPTION" ]; then
+        printf '[%s] %s — %s' "$category" "$1" "${SKILL_DESCRIPTION:0:56}"
     else
         printf '[%s] %s' "$category" "$1"
     fi
@@ -365,51 +313,42 @@ usage() {
     awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0"
     echo
     echo "可用技能 (来自 $SKILLS_SRC):"
-    local s
-    for s in $(discover_skills); do
-        echo "  $s"
-    done
+    discover_skills | sed 's/^/  /'
     echo
     echo "安装位置:"
-    local d
-    for d in $(skill_targets); do
-        echo "  $d"
-    done
+    set_skill_dirs "${PROJECT_DIR:-<project>}"
+    printf '  %s\n' "$SKILL_ROOT" "${SKILL_LINK_DIRS[@]}"
     exit 0
 }
 
 list_skills() {
     printf '可用技能 (%s):\n' "$SKILLS_SRC"
-    local s status desc category
-    for s in $(discover_skills); do
+    local s status category
+    while IFS= read -r s; do
         if skill_installed "$s"; then status="已安装"; else status="未安装"; fi
-        desc="$(skill_field "$s" description)"
+        read_skill_header "$SKILLS_SRC/$s/SKILL.md" || true
         category="${SKILL_CATEGORIES[$s]:-local}"
-        printf '  %-22s %-4s [%-16s] %s\n' "$s" "$status" "$category" "${desc:0:60}"
-    done
+        printf '  %-22s %-4s [%-16s] %s\n' "$s" "$status" "$category" "${SKILL_DESCRIPTION:0:60}"
+    done < <(discover_skills)
     printf '\n安装位置:\n'
-    for d in $(skill_targets); do
-        printf '  %s\n' "$d"
-    done
+    printf '  %s\n' "$SKILL_ROOT" "${SKILL_LINK_DIRS[@]}"
     exit 0
 }
 
 TARGETS=()
 TUI_MODE=false
 ALL_MODE=false
-HAS_ARGS=false
 HELP_MODE=false
 LIST_MODE=false
 CATEGORIES_MODE=false
 while [[ $# -gt 0 ]]; do
-    HAS_ARGS=true
     case "$1" in
         --tui)       TUI_MODE=true; shift ;;
         --all)       ALL_MODE=true; shift ;;
         --list|-l)   LIST_MODE=true; shift ;;
         --categories) CATEGORIES_MODE=true; shift ;;
         --project)
-            [ "$#" -ge 2 ] && [[ "$2" != -* ]] || die "--project 需要项目目录 (安装到该项目 .agents/skills)"
+            [[ -n ${2:-} && $2 != -* ]] || die "--project 需要项目目录 (安装到该项目 .agents/skills)"
             PROJECT_DIR="$2"; shift 2 ;;
         --category)
             [ "$#" -ge 2 ] && [[ "$2" != -* ]] || die "--category 需要分类名 (查看 --categories)"
@@ -427,11 +366,6 @@ done
 
 $HELP_MODE && usage
 
-# 安装/更新/列出都需要 --project (项目级); 仅 --categories 与 --help 可省略。
-if [ -z "$PROJECT_DIR" ] && { $LIST_MODE || $ALL_MODE || $TUI_MODE || [ "${#TARGETS[@]}" -gt 0 ]; }; then
-    die "需要 --project <项目目录> (技能安装到项目级, 不再写入 ~/.agents/skills)"
-fi
-
 for category in "${CATEGORY_FILTERS[@]}"; do
     known=false
     for skill in local "${SKILL_CATEGORIES[@]}"; do
@@ -440,6 +374,30 @@ for category in "${CATEGORY_FILTERS[@]}"; do
     $known || die "未知分类: $category (查看 --categories)"
 done
 $CATEGORIES_MODE && list_categories
+
+if ! $LIST_MODE && ! $ALL_MODE && [ "${#TARGETS[@]}" -eq 0 ]; then
+    [ -t 0 ] && [ -t 1 ] || die "当前不是交互式终端, 请指定技能或使用 --all (查看 --help)"
+    TUI_MODE=true
+    if [ -z "$PROJECT_DIR" ]; then
+        printf '目标项目目录 (. 表示当前目录, 回车取消): '
+        IFS= read -r PROJECT_DIR || exit 0
+        [ -n "$PROJECT_DIR" ] || exit 0
+        case "$PROJECT_DIR" in
+            '~') PROJECT_DIR="$HOME" ;;
+            '~/'*) PROJECT_DIR="$HOME/${PROJECT_DIR#\~/}" ;;
+        esac
+        if [[ $PROJECT_DIR -ef $HOME || $PROJECT_DIR -ef / ]]; then
+            die "请选择具体项目目录，避免写入主目录或根目录"
+        fi
+    fi
+fi
+[ -n "$PROJECT_DIR" ] || die "需要 --project <项目目录> (技能安装到项目级, 不再写入 ~/.agents/skills)"
+case "$PROJECT_DIR" in
+    .) PROJECT_DIR="$PWD" ;;
+    /*) ;;
+    *) PROJECT_DIR="$PWD/${PROJECT_DIR#./}" ;;
+esac
+set_skill_dirs "$PROJECT_DIR"
 $LIST_MODE && list_skills
 
 for skill in "${TARGETS[@]}"; do
@@ -452,15 +410,6 @@ for skill in "${TARGETS[@]}"; do
         $known || die "技能 $skill 不属于所选分类"
     fi
 done
-
-# 无参数只进入交互选择, 非交互调用须显式指定技能。
-if [ "$HAS_ARGS" = "false" ] || { ! $ALL_MODE && ! $TUI_MODE && [ "${#TARGETS[@]}" -eq 0 ]; }; then
-    if [ -t 1 ] && [ -t 0 ]; then
-        TUI_MODE=true
-    else
-        die "当前不是交互式终端, 请指定技能或使用 --all (查看 --help)"
-    fi
-fi
 
 if $ALL_MODE; then
     $TUI_MODE && die "--all 不能与 --tui 同时使用"
@@ -486,7 +435,5 @@ if $TUI_MODE; then
 fi
 
 [ "${#TARGETS[@]}" -gt 0 ] || die "没有要安装的技能"
-
-[ -n "$PROJECT_DIR" ] || die "需要 --project <项目目录> (技能安装到项目级, 不再写入 ~/.agents/skills)"
 
 install_selection "${TARGETS[@]}"

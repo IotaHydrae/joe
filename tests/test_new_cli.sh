@@ -640,7 +640,7 @@ test_component_id_lists_agree() {
 test_quickstart_stages() {
     test_info "测试 quick-start 阶段编排"
 
-    local box s out
+    local box s out project rc
     make_repo_box; box=$TMP_PATH
     mkdir -p "$box/home"
     if ! cp -a "$ROOT_DIR/." "$box/"; then
@@ -649,7 +649,7 @@ test_quickstart_stages() {
         return
     fi
     for s in install_shell install_devtools install_mcp_servers install_skills doctor; do
-        printf '#!/usr/bin/env bash\nprintf "STAGE:%s ARGS:[%%s]\\n" "$*"\n' "$s" > "$box/scripts/$s.sh"
+        printf '#!/usr/bin/env bash\nprintf "STAGE:%s ARGS:[%%s] COUNT:%%d\\n" "$*" "$#"\n' "$s" > "$box/scripts/$s.sh"
         chmod +x "$box/scripts/$s.sh"
     done
 
@@ -668,6 +668,33 @@ test_quickstart_stages() {
     else
         test_fail "阶段参数不符: $(grep -c STAGE: <<<"$out") 个阶段被调用"
     fi
+
+    project="$box/home/test project"
+    mkdir -p "$project"
+    out=$(cd "$project" && HOME="$box/home" timeout 30 bash "$box/install.sh" quick-start --yes --only skills,doctor 2>&1) || true
+    if [[ $out == *"STAGE:install_skills ARGS:[--all --project $project] COUNT:3"* \
+        && $out == *"STAGE:doctor ARGS:[--project $project] COUNT:2"* ]]; then
+        test_pass "quick-start 技能与体检使用启动目录，保留路径中的空格"
+    else
+        test_fail "quick-start 项目传参错误: $out"
+    fi
+
+    out=$(cd "$box/home" && HOME="$box/home" timeout 30 bash "$box/install.sh" quick-start --yes --only skills,doctor 2>&1) || true
+    if [[ $out == *"跳过项目技能"* && $out != *"STAGE:install_skills"* && $out == *"STAGE:doctor"* ]]; then
+        test_pass "quick-start 在主目录启动时不会把项目技能写入全局目录"
+    else
+        test_fail "quick-start 主目录行为错误: $out"
+    fi
+
+    for s in --only --skip --dir --repo; do
+        rc=0
+        out=$(HOME="$box/home" timeout 3 bash "$box/install.sh" quick-start --yes "$s" 2>&1) || rc=$?
+        if [[ $rc -eq 2 && $out == *"$s 需要参数"* && $out != *"STAGE:"* ]]; then
+            test_pass "quick-start $s 缺少参数立即报错"
+        else
+            test_fail "quick-start $s 缺少参数的处理不符 (rc=$rc)"
+        fi
+    done
 
     out=$(cd "$box" && HOME="$box/home" timeout 60 bash install.sh quick-start --yes --only shell,doctor 2>&1) || true
     if [[ $out == *"[1/2]"* && $out != *"STAGE:install_devtools"* ]]; then
@@ -840,11 +867,11 @@ test_project_skills() {
         test_fail "无法复制仓库到沙箱"
         return
     fi
-    proj="$box/home/proj"
+    proj="$box/home/test project"
 
     # 桩一个已安装的 claude, 使项目级符号链接的创建与宿主机是否装代理无关
     local stub="$box/stub-bin"
-    mkdir -p "$stub"
+    mkdir -p "$stub" "$proj"
     printf '#!/usr/bin/env bash\nexit 0\n' > "$stub/claude"
     chmod +x "$stub/claude"
 
@@ -858,7 +885,7 @@ test_project_skills() {
     fi
 
     # 项目级安装: 实体副本在 <proj>/.agents/skills, 代理目录符号链接指向它
-    out=$(cd "$box" && HOME="$box/home" PATH="$stub:$PATH" timeout 60 bash install.sh skills --project "$proj" gdb 2>&1) || true
+    out=$(cd "$proj" && HOME="$box/home" PATH="$stub:$PATH" timeout 60 bash "$box/install.sh" skills --project . install gdb 2>&1) || true
     if [ -f "$proj/.agents/skills/gdb/SKILL.md" ] \
         && [ -L "$proj/.claude/skills/gdb" ] \
         && [ "$(readlink -f "$proj/.claude/skills/gdb")" = "$(readlink -f "$proj/.agents/skills/gdb")" ] \
@@ -868,12 +895,71 @@ test_project_skills() {
         test_fail "项目级安装结构不符: $(find "$proj" -maxdepth 3 2>/dev/null | tr '\n' ' ')"
     fi
 
+    ln -sfnT "$proj/.agents/skills/gdb" "$proj/.claude/skills/gdb"
+    if out=$(HOME="$box/home" PATH="$stub:$PATH" timeout 30 bash "$box/install.sh" skills update --project "$proj" gdb 2>&1) \
+        && [[ -L $proj/.claude/skills/gdb && $(readlink "$proj/.claude/skills/gdb") != /* ]]; then
+        test_pass "重装将旧版绝对链接迁移为相对链接"
+    else
+        test_fail "旧版链接迁移失败: $out"
+    fi
+
+    mv "$proj" "$box/home/moved project"
+    proj="$box/home/moved project"
+    out=$(cd "$box" && HOME="$box/home" PATH="$stub:$PATH" timeout 30 bash install.sh skills list --project 'home/moved project' 2>&1) || true
+    if [[ $proj/.claude/skills/gdb -ef $proj/.agents/skills/gdb && $out == *"$proj/.claude/skills"* ]] \
+        && grep -qE '^  gdb +已安装' <<< "$out"; then
+        test_pass "--project . 创建的链接在移动后有效，列表保留路径空格"
+    else
+        test_fail "项目移动后链接或列表异常"
+    fi
+
     # 幂等重装: 内容未变则跳过
     out=$(cd "$box" && HOME="$box/home" PATH="$stub:$PATH" timeout 60 bash install.sh skills --project "$proj" gdb 2>&1) || true
     if [[ $out == *"已是最新, 跳过"* ]]; then
         test_pass "项目级技能幂等"
     else
         test_fail "项目级技能未幂等: $out"
+    fi
+
+    rm "$proj/.claude/skills/gdb"
+    mkdir "$proj/.claude/skills/gdb"
+    printf 'keep\n' > "$proj/.claude/skills/gdb/local.txt"
+    mkdir -p "$proj/.agents/skills/gdb/references"
+    printf 'changed\n' > "$proj/.agents/skills/gdb/references/test-change"
+    rc=0
+    out=$(HOME="$box/home" PATH="$stub:$PATH" timeout 30 bash "$box/install.sh" skills update --project "$proj" gdb 2>&1) || rc=$?
+    if [[ $rc == 1 && $out == *"已保留原文件"* && -f $proj/.claude/skills/gdb/local.txt \
+        && -f $proj/.agents/skills/gdb/references/test-change ]]; then
+        test_pass "代理技能目录冲突时保留同名目录和原技能副本"
+    else
+        test_fail "代理技能目录冲突处理异常: $out"
+    fi
+    mv "$proj/.claude/skills/gdb" "$proj/custom-gdb"
+    ln -s ../../.agents/skills/gdb "$proj/.claude/skills/gdb"
+
+    out=$(cd "$box" && HOME="$box/home" PATH="$stub:$PATH" timeout 30 bash install.sh skills list --project "$proj" 2>&1) || true
+    if grep -qE '^  gdb +未安装' <<< "$out"; then
+        test_pass "技能状态检查完整目录，包括 references 下的变化"
+    else
+        test_fail "技能列表忽略了子目录变化"
+    fi
+
+    printf '%s\n' '---' 'name: gdb' '---' 'description: 正文' > "$box/skills/gdb/SKILL.md"
+    rc=0
+    out=$(cd "$box" && HOME="$box/home" PATH="$stub:$PATH" timeout 30 bash install.sh skills --project "$proj" gdb 2>&1) || rc=$?
+    if [[ $rc -eq 1 && $out == *"缺少 description"* && -f $proj/.agents/skills/gdb/references/test-change ]]; then
+        test_pass "技能校验忽略正文中的 description，失败保留原安装"
+    else
+        test_fail "技能头部校验错误: $out"
+    fi
+
+    printf '%s\n' '---' 'name: gdb' 'description: GDB' > "$box/skills/gdb/SKILL.md"
+    rc=0
+    out=$(HOME="$box/home" PATH="$stub:$PATH" timeout 30 bash "$box/install.sh" skills --project "$proj" gdb 2>&1) || rc=$?
+    if [[ $rc -eq 1 && $out == *"缺少 frontmatter 结束标记"* && -f $proj/.agents/skills/gdb/references/test-change ]]; then
+        test_pass "未闭合的技能定义不能覆盖项目中的技能"
+    else
+        test_fail "未闭合的技能定义处理异常: $out"
     fi
 
     rm -rf "$box"
