@@ -204,7 +204,7 @@ is_installed() {
 
     case "$component" in
         node)
-            [ -d "$HOME/.nvm" ] && [ -n "$(command -v node 2>/dev/null)" ]
+            [ -d "${NVM_DIR:-$HOME/.nvm}" ] && command -v node >/dev/null 2>&1
             ;;
         python)
             [ -d "$HOME/.pyenv" ]
@@ -322,7 +322,6 @@ get_version() {
 }
 
 # 工具域的已装计数: 只走内置判定, 不调用安装器的 --list
-# (skills 的 --list 要逐条解析 frontmatter, 数秒; 菜单渲染等不起)
 count_installed_tools() {
     local total=0 installed=0 group comp
     for group in "${!COMPONENT_GROUPS[@]}"; do

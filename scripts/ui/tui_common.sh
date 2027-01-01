@@ -77,8 +77,9 @@ collect_tui_selection() {
 
 # 绘制水平线
 draw_line() {
-    local char="${1:-─}" width="${2:-$TERM_COLS}"
-    printf '%*s\n' "$width" '' | tr ' ' "$char"
+    local char="${1:-─}" width="${2:-$TERM_COLS}" line
+    printf -v line '%*s' "$width" ''
+    printf '%s\n' "${line// /$char}"
 }
 
 # 绘制标题

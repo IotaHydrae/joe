@@ -92,8 +92,7 @@ cmd_list() {
                 [[ -n $ver ]] && extra="$ver"
             else
                 status="${COLOR_GRAY}未装${COLOR_RESET}"
-                local deps
-                deps=$(get_deps "$comp")
+                local deps="${COMPONENT_DEPS[$comp]:-}"
                 [[ -n $deps ]] && extra="${COLOR_YELLOW}需要:$deps${COLOR_RESET}"
             fi
 

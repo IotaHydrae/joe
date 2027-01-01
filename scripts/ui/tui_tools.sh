@@ -13,6 +13,8 @@ _SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # TUI 状态
 declare -a TUI_ITEMS=()
 declare -A TUI_SELECTED=()
+declare -A TUI_INSTALLED=()
+declare -A TUI_VERSIONS=()
 declare -i TUI_CURSOR=0
 declare -i TUI_SCROLL=0
 declare -i TUI_PAGE_SIZE=15
@@ -22,10 +24,15 @@ init_tui_items() {
     local group comp
 
     TUI_ITEMS=()
+    TUI_INSTALLED=()
+    TUI_VERSIONS=()
     for group in "${COMPONENT_GROUP_ORDER[@]}"; do
         TUI_ITEMS+=("GROUP:${COMPONENT_GROUP_NAMES[$group]:-}")
         for comp in ${COMPONENT_GROUPS[$group]:-}; do
             TUI_ITEMS+=("$comp")
+            if is_installed "$comp"; then
+                TUI_INSTALLED[$comp]=1
+            fi
         done
     done
 }
@@ -58,17 +65,20 @@ draw_item() {
     [[ -n ${TUI_SELECTED[$item]:-} ]] && checkbox="${COLOR_CYAN}✓${COLOR_RESET}"
 
     # 安装状态
-    if is_installed "$item"; then
+    if [[ -n ${TUI_INSTALLED[$item]:-} ]]; then
         status_icon="${COLOR_GREEN}●${COLOR_RESET}"
-        version=$(get_version "$item")
+        # 仅在首次显示时查询版本，空结果也保留到本次选择结束。
+        if [[ ! -v TUI_VERSIONS[$item] ]]; then
+            TUI_VERSIONS[$item]=$(get_version "$item")
+        fi
+        version="${TUI_VERSIONS[$item]}"
         [[ -n $version ]] && version=" ${COLOR_DIM}v$version${COLOR_RESET}"
     else
         status_icon="${COLOR_GRAY}○${COLOR_RESET}"
     fi
 
     # 依赖标记
-    local item_deps
-    item_deps=$(get_deps "$item")
+    local item_deps="${COMPONENT_DEPS[$item]:-}"
     if [[ -n $item_deps ]]; then
         deps=" ${COLOR_YELLOW}[需要:$item_deps]${COLOR_RESET}"
     fi
@@ -121,10 +131,8 @@ draw_status() {
     # 检查依赖
     if [[ $selected_count -gt 0 ]]; then
         for item in "${selected_list[@]}"; do
-            local deps
-            deps=$(get_deps "$item")
-            for dep in $deps; do
-                if [[ -z ${TUI_SELECTED[$dep]:-} ]] && ! is_installed "$dep"; then
+            for dep in ${COMPONENT_DEPS[$item]:-}; do
+                if [[ -z ${TUI_SELECTED[$dep]:-} && -z ${TUI_INSTALLED[$dep]:-} ]]; then
                     missing_deps+=("$dep")
                 fi
             done
@@ -249,14 +257,14 @@ bulk_selection() {
                 unset "TUI_SELECTED[$item]"
                 ;;
             uninstalled)
-                if ! is_installed "$item"; then
+                if [[ -z ${TUI_INSTALLED[$item]:-} ]]; then
                     TUI_SELECTED[$item]=1
                 else
                     unset "TUI_SELECTED[$item]"
                 fi
                 ;;
             installed)
-                if is_installed "$item"; then
+                if [[ -n ${TUI_INSTALLED[$item]:-} ]]; then
                     TUI_SELECTED[$item]=1
                 else
                     unset "TUI_SELECTED[$item]"
