@@ -170,6 +170,7 @@ pkg_candidates() {
                 vulkan-tools)        echo "vulkan-tools" ;;
                 mesa-vulkan-drivers) echo "mesa-vulkan-drivers" ;;
                 jetbrains-mono)      echo "fonts-jetbrains-mono" ;;
+                fd)                  echo "fd-find" ;;
                 xdg-terminal-exec)   echo "xdg-terminal-exec" ;;
                 # Ubuntu 24.04 起 t64 重命名; 按可用性二选一
                 fuse2)               echo "libfuse2t64|libfuse2" ;;
@@ -201,6 +202,7 @@ pkg_candidates() {
                 vulkan-tools)        echo "vulkan-tools" ;;
                 mesa-vulkan-drivers) echo "mesa-vulkan-drivers" ;;
                 jetbrains-mono)      echo "jetbrains-mono-fonts" ;;
+                fd)                  echo "fd-find|fd" ;;
                 xdg-terminal-exec)   echo "xdg-terminal-exec" ;;
                 fuse2)               echo "fuse" ;;
                 ncurses-dev)         echo "ncurses-devel" ;;

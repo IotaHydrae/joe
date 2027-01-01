@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Portable four-feature Bash preset derived from Omarchy; no desktop changes.
+# Bash integrations with an optional Omarchy preset. No desktop changes.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
@@ -7,6 +7,7 @@ PRESET_DIR="$ROOT_DIR/configs/omarchy/bash"
 DRY_RUN=false
 CONFIGURE_ONLY=false
 SET_DEFAULT=false
+STARSHIP_MODE=false
 
 info() { printf '[INFO] %s\n' "$*"; }
 warn() { printf '[WARN] %s\n' "$*" >&2; }
@@ -16,22 +17,26 @@ show_help() {
     cat <<'HELP'
 用法: ./install.sh shell bash [选项]
 
-安装 Omarchy 风格 Bash: Starship、fzf、zoxide、bash-completion。
+安装 Starship、fzf、fd、rg (ripgrep) 和 zoxide。
+默认附带 Omarchy 主题、历史设置、Readline 配置和 bash-completion。
 保留已有 .bashrc, 添加一个配置入口; Zsh 配置不变。
 
 选项:
+    --starship        仅接入上述五个工具, 沿用个人 Starship、历史和补全设置
     --dry-run         预览操作, 不下载、不安装、不写文件
     --configure-only  只配置已安装工具, 不下载、不提权、不切换默认 Shell
     --set-default     安装后将当前用户的登录 Shell 切换为 Bash (重新登录生效)
     -h, --help        显示帮助
 
 支持 apt (Mint/Ubuntu/Debian)、pacman、dnf、zypper。
+Ctrl+T 选文件, Alt+C 进目录, Ctrl+R 查历史, frg 搜内容, z / zi 跳转常用目录。
 默认不更改登录 Shell; 可启动 bash 体验, 或显式使用 --set-default。
 HELP
 }
 
 for arg in "$@"; do
     case "$arg" in
+        --starship) STARSHIP_MODE=true ;;
         --dry-run) DRY_RUN=true ;;
         --configure-only) CONFIGURE_ONLY=true ;;
         --set-default) SET_DEFAULT=true ;;
@@ -43,10 +48,16 @@ $CONFIGURE_ONLY && $SET_DEFAULT && die "--configure-only 不能与 --set-default
 
 if $DRY_RUN; then
     if ! $CONFIGURE_ONLY; then
-        info '将检查并安装缺失工具: Starship、fzf、zoxide、bash-completion、python3'
+        info '将检查并安装缺失工具: Starship、fzf、fd (或 fdfind)、rg (ripgrep)、zoxide、python3'
+        $STARSHIP_MODE || info '将检查并安装 bash-completion'
         info 'Starship 优先使用系统包; 无对应包时下载官方 Release 并校验 SHA-256'
     fi
-    info "将复制 Bash 预设到 ${XDG_CONFIG_HOME:-$HOME/.config}/joe/bash"
+    if $STARSHIP_MODE; then
+        info '将启用 Starship 与搜索、跳转工具, 沿用个人 Starship、历史和补全设置'
+    else
+        info '将启用 Omarchy 主题、历史设置、Readline 配置和参数补全'
+    fi
+    info "将部署 Bash 配置到 ${XDG_CONFIG_HOME:-$HOME/.config}/joe/bash"
     info "将备份并更新 $HOME/.bashrc 的 joe Bash 配置入口, 保留个人配置"
     $SET_DEFAULT && info '将使用 chsh 切换当前用户的登录 Shell 为 Bash'
     exit 0
@@ -58,6 +69,9 @@ source "$ROOT_DIR/scripts/lib/distro.sh"
 # shellcheck source=lib/github.sh
 source "$ROOT_DIR/scripts/lib/github.sh"
 export PATH="$HOME/.local/bin:$PATH"
+if [[ -x $HOME/.fzf/bin/fzf ]]; then
+    export PATH="$PATH:$HOME/.fzf/bin"
+fi
 
 install_starship_binary() (
     local release_url version arch asset base tmp_dir staged="" expected actual installed
@@ -101,12 +115,17 @@ install_starship_binary() (
     info "Starship $version 已安装到 ~/.local/bin"
 )
 
+has_fd() { command -v fd >/dev/null 2>&1 || command -v fdfind >/dev/null 2>&1; }
+
 if ! $CONFIGURE_ONLY; then
     command -v python3 >/dev/null 2>&1 || install_sys_pkg python3
     command -v fzf >/dev/null 2>&1 || install_sys_pkg fzf
+    has_fd || install_sys_pkg fd
+    command -v rg >/dev/null 2>&1 || install_sys_pkg ripgrep
     command -v zoxide >/dev/null 2>&1 || install_sys_pkg zoxide
-    if ! pkg_installed bash-completion; then
+    if ! $STARSHIP_MODE && ! pkg_installed bash-completion; then
         install_sys_pkg bash-completion
+        pkg_installed bash-completion || die '安装后未找到 bash-completion 软件包, 未修改 Bash 配置'
     fi
     if ! command -v starship >/dev/null 2>&1; then
         [[ $PM != apt ]] || apt_update_once
@@ -116,8 +135,8 @@ if ! $CONFIGURE_ONLY; then
             install_starship_binary
         fi
     fi
-    pkg_installed bash-completion || die '安装后未找到 bash-completion 软件包, 未修改 Bash 配置'
-    for tool in python3 starship fzf zoxide; do
+    has_fd || die '安装后未找到 fd 或 fdfind, 未修改 Bash 配置'
+    for tool in python3 starship fzf rg zoxide; do
         command -v "$tool" >/dev/null 2>&1 || die "安装后未找到 $tool, 未修改 Bash 配置"
     done
 fi
@@ -125,7 +144,7 @@ command -v python3 >/dev/null 2>&1 || die '--configure-only 需要已安装的 p
 bash -n "$PRESET_DIR/init.bash"
 
 # Update files atomically, preserve symlinks/permissions and retain the last five backups.
-python3 - "$PRESET_DIR" "${XDG_CONFIG_HOME:-$HOME/.config}/joe/bash" "$HOME/.bashrc" <<'PY'
+python3 - "$PRESET_DIR" "${XDG_CONFIG_HOME:-$HOME/.config}/joe/bash" "$HOME/.bashrc" "$STARSHIP_MODE" <<'PY'
 import datetime
 import os
 from pathlib import Path
@@ -135,15 +154,17 @@ import subprocess
 import sys
 import tempfile
 
-preset, destination, rc = map(Path, sys.argv[1:])
+preset, destination, rc = map(Path, sys.argv[1:4])
+starship_mode = sys.argv[4] == 'true'
+assets = ('init.bash',) if starship_mode else ('init.bash', 'inputrc', 'starship.toml')
 start = b'# >>> joe Bash preset >>>'
 end = b'# <<< joe Bash preset <<<'
 block = b'''# >>> joe Bash preset >>>
 if [[ -r "${XDG_CONFIG_HOME:-$HOME/.config}/joe/bash/init.bash" ]]; then
-    source "${XDG_CONFIG_HOME:-$HOME/.config}/joe/bash/init.bash"
+    source "${XDG_CONFIG_HOME:-$HOME/.config}/joe/bash/init.bash"%s
 fi
 # <<< joe Bash preset <<<
-'''
+''' % (b' --starship' if starship_mode else b'')
 
 
 def rc_content(original):
@@ -208,7 +229,7 @@ try:
         candidate = Path(temporary) / 'bashrc'
         candidate.write_bytes(updated)
         subprocess.run(['bash', '-n', str(candidate)], check=True)
-    for name in ('init.bash', 'inputrc', 'starship.toml'):
+    for name in assets:
         backup_and_replace(destination / name, (preset / name).read_bytes())
     backup_and_replace(rc, updated, validate=True)
 except (OSError, ValueError, subprocess.CalledProcessError) as error:

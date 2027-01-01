@@ -47,10 +47,13 @@ Existing aliases, custom PATH entries, proxy settings, and plugin choices are pr
 ./install.sh shell --no-fonts                   # Skip fonts
 ```
 
-Bash uses the [Omarchy-style preset](configs/omarchy/bash/README.en.md): Starship prompt and Git status, fzf history/file search, zoxide `z` / `zi` navigation, and bash-completion. It supports Mint/Ubuntu and Arch integration paths without requiring a full Omarchy installation. Assets go to `${XDG_CONFIG_HOME:-~/.config}/joe/bash`; one managed source block in the existing `.bashrc` preserves personal content. Changed files are backed up, and repeated runs do not add duplicate blocks. The login shell stays as it is unless `--set-default` is supplied.
+For an existing Bash setup, choose **Shell configuration → 3) Bash Starship**. Starship provides the prompt. fzf uses fd to pick files (`Ctrl+T`) and directories (`Alt+C`), and `Ctrl+R` searches history. Run `frg pattern [directory]` to search file contents with ripgrep and filter the matching lines with fzf. Use `z keyword` to jump to a frequent directory or `zi` to pick one with fzf.
+
+Option 2, the [Omarchy-style Bash preset](configs/omarchy/bash/README.en.md), includes the same five tools plus a theme, history settings, Readline bindings and bash-completion. Both profiles use `${XDG_CONFIG_HOME:-$HOME/.config}/joe/bash` and a single managed block in `.bashrc`. Switching profiles preserves personal content and backs up changed files. The login shell stays unchanged by default.
 
 ```bash
-./install.sh shell bash                         # Install four dependencies and configure Bash
+./install.sh shell bash --starship              # Starship + fzf + fd + rg + zoxide
+./install.sh shell bash                         # Install the full Omarchy-style Bash preset
 ./install.sh shell bash --dry-run               # Preview operations
 ./install.sh shell bash --configure-only        # Deploy config offline with dependencies preinstalled
 ./install.sh shell bash --set-default           # Install and set Bash as the login shell
@@ -256,6 +259,7 @@ The same directory also holds a [Bash preset](configs/omarchy/bash/README.en.md)
 
 | Option | Purpose |
 |---|---|
+| `--starship` | Enable Starship, fzf, fd, rg and zoxide with your existing Starship theme, history and completion settings |
 | `--dry-run` | Preview dependencies and configuration without changing files |
 | `--configure-only` | Deploy configuration offline without installing dependencies or changing the login shell; supports `--dry-run` |
 | `--set-default` | Set Bash as the login shell after installation; cannot be combined with `--configure-only` |

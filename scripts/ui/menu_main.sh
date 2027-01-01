@@ -123,13 +123,15 @@ shell_menu() {
     while true; do
         printf '\n── Shell 配置 ──\n'
         printf '  1) Zsh   原有 Oh My Zsh / Powerlevel10k / 补全与高亮\n'
-        printf '  2) Bash  Omarchy 风格: Starship / fzf / zoxide / bash-completion\n'
+        printf '  2) Bash  Omarchy 预设 (含 Starship 联动、主题和 bash-completion)\n'
+        printf '  3) Bash  Starship + fzf + fd + rg + zoxide (保留个人配置)\n'
         printf '  b) 返回主菜单\n'
-        printf '选择 Shell [1-2/b]: '
+        printf '选择 Shell [1-3/b]: '
         IFS= read -r choice || return 0
         case "$choice" in
             1) run_action shell zsh ;;
             2) run_action shell bash ;;
+            3) run_action shell bash --starship ;;
             b|B|q|Q) return 0 ;;
             '') continue ;;
             *) printf '请输入有效编号或 b。\n' ;;
@@ -192,7 +194,7 @@ main_menu() {
         printf '\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n'
         printf '        Joe 开发环境配置\n'
         printf '━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n'
-        printf '  1) Shell 配置    Zsh / Bash (Omarchy 风格)\n'
+        printf '  1) Shell 配置    Zsh / Bash (Omarchy 或 Starship)\n'
         printf '  2) 日常软件      浏览器 / 笔记 / 微信 / QQ / Rime输入法\n'
         printf '  3) 开发工具      Node/Python/AI CLI/编辑器\n'
         printf '  4) 休闲娱乐     Steam 与游戏工具\n'

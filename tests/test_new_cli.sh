@@ -120,17 +120,19 @@ printf '|%s' "$@"
 printf '\n'
 STUB
     local -a args
-    for route in legacy implicit zsh bash; do
+    for route in legacy implicit zsh bash starship; do
         case "$route" in
             legacy) args=(--configure-only --dry-run) ;;
             implicit) args=(shell --configure-only --dry-run) ;;
             zsh) args=(shell zsh --configure-only --dry-run) ;;
             bash) args=(shell bash --configure-only --dry-run) ;;
+            starship) args=(shell bash --starship --configure-only --dry-run) ;;
         esac
         rc=0
         out=$(SHELL_SCRIPT="$box/zsh.sh" BASH_SCRIPT="$box/bash.sh" timeout 5 bash install.sh "${args[@]}" 2>&1) || rc=$?
         local expected='ZSH|--configure-only|--dry-run'
         [[ $route != bash ]] || expected='BASH|--configure-only|--dry-run'
+        [[ $route != starship ]] || expected='BASH|--starship|--configure-only|--dry-run'
         if [[ $rc -eq 0 && $out == "$expected" ]]; then
             test_pass "Shell 路由 $route 精确转发参数"
         else

@@ -20,7 +20,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MAIN_PROMPT = "选择 [1-12/q]: "
-SHELL_PROMPT = "选择 Shell [1-2/b]: "
+SHELL_PROMPT = "选择 Shell [1-3/b]: "
 ENT_PROMPT = "选择操作 [1-2/b]: "
 TOOLS_PROMPT = "选择操作 [1-16/b]: "
 APPS_PROMPT = "选择操作 [1-7/b]: "
@@ -209,9 +209,10 @@ def main():
             require("Joe 开发环境配置" in session.text, "主菜单未渲染")
             out = session.choose("1", SHELL_PROMPT)
             require("Shell 配置" in out and "Zsh" in out and "Bash" in out, "Shell 子菜单缺少两个 Shell 选项")
-            require(all(tool in out for tool in ("Starship", "fzf", "zoxide", "bash-completion")), "Bash 菜单缺少 Omarchy 功能说明")
+            require("Omarchy" in out and "bash-completion" in out, "缺少 Omarchy 预设")
+            require("3) Bash  Starship + fzf + fd + rg + zoxide" in out, "缺少 Bash 的 Starship 联动入口")
             session.choose("", SHELL_PROMPT)
-            for invalid in ("0", "3", "zz"):
+            for invalid in ("0", "4", "zz"):
                 out = session.choose(invalid, SHELL_PROMPT)
                 require("请输入有效编号" in out, "Shell 菜单未拒绝非法编号")
             session.choose("b", MAIN_PROMPT)
@@ -267,6 +268,8 @@ def main():
             out = session.choose("2", SHELL_PROMPT)
             require("BASH_INSTALL|\r\n" in out, "Bash 选项没有派发 Bash 安装路径")
             require("Shell 配置" in out, "Bash 安装后未留在 Shell 子菜单")
+            out = session.choose("3", SHELL_PROMPT)
+            require("BASH_INSTALL|--starship\r\n" in out, "Starship 选项没有派发 Bash 联动安装")
             session.choose("b", MAIN_PROMPT)
             session.choose("3", TOOLS_PROMPT)
             out = session.choose("2", TOOLS_PROMPT)
@@ -299,7 +302,7 @@ def main():
         with open(call_log, encoding="utf-8") as handle:
             calls = handle.read().splitlines()
         require(calls == [
-            "SHELL|", "BASH|",
+            "SHELL|", "BASH|", "BASH|--starship",
             "TOOLS|--python", "TOOLS|--node --claude", "TOOLS|" + expected,
             "MCP|memory", "MCP|" + " ".join(MCP_IDS),
             "FONTS|jetbrains-mono", "FONTS|fsex302 jetbrains-mono",
@@ -312,7 +315,7 @@ def main():
             session.finish()
         require(os.path.getsize(call_log) == previous_calls, "直接浏览字体菜单触发安装")
 
-        for variable, choice in (("SHELL_EXIT", "1"), ("BASH_EXIT", "2")):
+        for variable, choice in (("SHELL_EXIT", "1"), ("BASH_EXIT", "2"), ("BASH_EXIT", "3")):
             with MenuSession(dict(env, **{variable: "7"})) as session:
                 session.choose("1", SHELL_PROMPT)
                 out = plain(session.choose(choice, SHELL_PROMPT))

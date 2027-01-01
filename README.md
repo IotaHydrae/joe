@@ -55,10 +55,13 @@ Powerlevel10k 默认每个终端使用 4 个 Git 状态工作线程，保留完�
 ./install.sh shell --no-fonts                   # 跳过字体
 ```
 
-Bash 使用 [Omarchy 风格配置](configs/omarchy/bash/README.md)：Starship 提示符与 Git 状态、fzf 历史命令/文件搜索、zoxide 的 `z` / `zi` 跳转和 bash-completion 参数补全。兼容 Mint/Ubuntu 和 Arch 的加载路径，不依赖完整 Omarchy。配置部署到 `${XDG_CONFIG_HOME:-~/.config}/joe/bash`，在原 `.bashrc` 中只维护一段加载入口；保留个人内容，修改前备份，重复运行不重复添加。默认登录 Shell 保持现状，需要切换时加 `--set-default`。
+已有 Bash 配置时，选 **Shell 配置 → 3) Bash Starship**。Starship 显示提示符，fzf 用 fd 选文件（`Ctrl+T`）和目录（`Alt+C`），用 `Ctrl+R` 搜历史。`frg 关键词 [目录]` 用 ripgrep 搜正文，再用 fzf 筛选匹配行。`z 关键词` 跳转常用目录，`zi` 用 fzf 交互选择。
+
+第 2 项 [Omarchy 风格 Bash](configs/omarchy/bash/README.md) 包含相同的五个工具，另加主题、历史设置、Readline 快捷键和 bash-completion。两种模式共用 `${XDG_CONFIG_HOME:-$HOME/.config}/joe/bash` 和 `.bashrc` 里的一个加载入口，切换时保留个人内容，修改前自动备份。默认不更改登录 Shell。
 
 ```bash
-./install.sh shell bash                         # 安装四项依赖并部署 Bash 配置
+./install.sh shell bash --starship              # Starship + fzf + fd + rg + zoxide
+./install.sh shell bash                         # 安装完整 Omarchy 风格 Bash 预设
 ./install.sh shell bash --dry-run               # 预览操作
 ./install.sh shell bash --configure-only        # 已安装依赖时离线部署配置
 ./install.sh shell bash --set-default           # 安装并将登录 Shell 设为 Bash
@@ -255,6 +258,7 @@ Linux QQ 会从官网读取安装包地址，并在下载前调用官方签名�
 
 | 参数 | 用途 |
 |---|---|
+| `--starship` | 接入 Starship、fzf、fd、rg 和 zoxide，沿用个人 Starship 主题、历史和补全设置 |
 | `--dry-run` | 预览依赖与配置操作，不修改文件 |
 | `--configure-only` | 离线部署配置，不安装依赖或切换登录 Shell；可与 `--dry-run` 同用 |
 | `--set-default` | 安装后将登录 Shell 设为 Bash；不可与 `--configure-only` 同用 |

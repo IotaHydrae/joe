@@ -33,7 +33,8 @@ usage() {
       --no-default-plugins  不启用默认 OMZ 插件
       --configure-only  仅优化 zsh 配置 (保留个人设置, 不安装软件)
       --clean-backups    清理旧备份 (保留最近 5 个)
-    bash             Omarchy 风格 Bash (Starship / fzf / zoxide / bash-completion)
+    bash             Omarchy 风格 Bash (Starship / fzf / fd / rg / zoxide / bash-completion)
+      --starship         启用 Starship 与搜索、跳转工具, 沿用个人 Bash 设置
       --dry-run          预览操作
       --configure-only   仅离线部署 Bash 配置, 不安装软件
       --set-default      另将登录 Shell 设为 Bash (不可与 --configure-only 同用)
@@ -93,6 +94,7 @@ usage() {
   ./install.sh                          # 主菜单
   ./install.sh shell zsh                # 安装原有 Zsh 环境 (兼容 shell)
   ./install.sh shell bash               # 安装 Omarchy 风格 Bash 环境
+  ./install.sh shell bash --starship    # 在现有 Bash 中启用 Starship 与搜索、跳转工具
   ./install.sh fonts                    # 字体安装菜单
   ./install.sh fonts install jetbrains-mono  # 单独安装 JetBrains Mono
   ./install.sh tools                    # 进入工具选择 TUI

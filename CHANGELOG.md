@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### 新增
-- `shell` 子菜单：`shell zsh` 沿用原流程，`shell bash` 部署 Omarchy 风格 Bash 预设（Starship / fzf / zoxide / bash-completion），支持 `--configure-only`、`--set-default` 与 `--dry-run`。
+- `shell` 子菜单新增 `shell bash --starship`，在现有 Bash 中接入 Starship、fzf、fd、rg 和 zoxide，支持 `frg` 搜索正文。`shell bash` 还会启用 Omarchy 主题、历史设置、Readline 快捷键和 bash-completion。两种模式均支持 `--configure-only`、`--set-default` 与 `--dry-run`。
 - `update`（`update-all.sh`）持久化更新日志：每轮把逐项结果追加到 `${XDG_STATE_HOME:-~/.local/state}/joe/update.log`，成功项带更新后版本；`JOE_UPDATE_LOG` 覆盖路径、`--dry-run` 不写、flock 防并发交错。
 
 ### 修复
